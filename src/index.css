@@ -16657,3 +16657,1095 @@ select.sysInvalid {
     font-size: 12px;
   }
 }
+
+/* ─── Resumo financeiro: menu de informativos ───────────────────────────── */
+.financeInsightMenu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.financeInsightButton {
+  --tone: var(--gold);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    "icon text"
+    "icon preview";
+  align-items: start;
+  gap: 10px 16px;
+  min-height: 168px;
+  padding: 22px 52px 22px 22px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--tone) 14%, transparent) 0, transparent 46%),
+    var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  box-shadow: var(--soft-shadow);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.financeInsightButton:hover,
+.financeInsightButton:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--tone);
+  box-shadow: 0 14px 34px color-mix(in srgb, var(--tone) 16%, transparent);
+}
+.financeInsightButton.tone-blue { --tone: #5b8def; }
+.financeInsightButton.tone-green { --tone: var(--success); }
+.financeInsightButton.tone-violet { --tone: #9b7bf0; }
+.financeInsightIcon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
+  color: var(--tone);
+}
+.financeInsightIcon svg {
+  width: 26px;
+  height: 26px;
+}
+.financeInsightText {
+  grid-area: text;
+  display: grid;
+  gap: 4px;
+}
+.financeInsightText b {
+  font-size: 18px;
+}
+.financeInsightText small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.financeInsightPreview {
+  grid-area: preview;
+  display: grid;
+  gap: 2px;
+  align-self: end;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.financeInsightPreview strong {
+  font-size: 22px;
+  color: var(--tone);
+}
+.financeInsightPreview small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.financeInsightArrow {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  width: 22px;
+  height: 22px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+.financeInsightButton:hover .financeInsightArrow {
+  color: var(--tone);
+  transform: translate(3px, -50%);
+}
+.financeInsightView {
+  display: grid;
+  gap: 16px;
+}
+.financeInsightBack {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.financeInsightBack button {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+}
+.financeInsightBack button svg {
+  width: 18px;
+  height: 18px;
+}
+.financeInsightBack small {
+  color: var(--muted);
+}
+
+/* Patrimônio em estoque */
+.inventoryWorth {
+  display: grid;
+  gap: 16px;
+}
+.inventoryWorth h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.inventoryWorthCategories > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.inventoryWorthCategories span {
+  display: grid;
+  gap: 2px;
+  min-width: 150px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2, var(--panel));
+}
+.inventoryWorthCategories small,
+.inventoryWorthCategories em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+.inventoryWorthList {
+  display: grid;
+  gap: 4px;
+}
+.inventoryWorthList > button {
+  justify-self: start;
+  margin-top: 10px;
+}
+.inventoryWorthRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) 2fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.inventoryWorthRow > div:first-child {
+  display: grid;
+  gap: 2px;
+}
+.inventoryWorthRow small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.inventoryWorthBar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--panel-3, rgba(127, 127, 127, 0.15));
+  overflow: hidden;
+}
+.inventoryWorthBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #5b8def;
+}
+.inventoryWorthValue {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+/* Retorno por frasco */
+.bottlePayback {
+  display: grid;
+  gap: 16px;
+}
+.paybackSummary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.paybackSummary > div {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.paybackSummary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paybackSummary b {
+  font-size: 20px;
+}
+.paybackSummary .missing b {
+  color: var(--danger);
+}
+.paybackSummary .profit b {
+  color: var(--success);
+}
+.paybackControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.paybackControls .segmented {
+  margin: 0;
+}
+.paybackControls input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+.paybackOld {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.paybackOld input {
+  width: auto !important;
+}
+.paybackList {
+  display: grid;
+}
+.paybackRow {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.3fr);
+  align-items: center;
+  gap: 18px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.paybackHead {
+  display: grid;
+  gap: 3px;
+}
+.paybackHead small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.paybackProgress {
+  display: grid;
+  gap: 6px;
+}
+.paybackTrack {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  overflow: hidden;
+}
+.paybackTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--gold) 70%, transparent), var(--gold));
+  transition: width 0.4s ease;
+}
+.paybackMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.paybackMissing {
+  color: var(--danger);
+  font-weight: 800;
+  font-size: 13px;
+}
+.paybackProfit {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-weight: 800;
+}
+.paybackProfit svg {
+  width: 18px;
+  height: 18px;
+}
+.paybackNote {
+  display: block;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-width: 900px) {
+  .financeInsightMenu,
+  .paybackSummary {
+    grid-template-columns: 1fr 1fr;
+  }
+  .paybackRow,
+  .inventoryWorthRow {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .inventoryWorthValue {
+    justify-items: start;
+  }
+}
+@media (max-width: 600px) {
+  .financeInsightMenu,
+  .paybackSummary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ─── Informativos: filtros e listas no padrão do sistema ───────────────── */
+.financeInsightButton.tone-rose { --tone: #e2677f; }
+.financeInsightButton.tone-teal { --tone: #2fb5b0; }
+.stockFilters.insightFilters {
+  grid-template-columns: minmax(240px, 2fr) minmax(220px, 1fr) auto !important;
+  margin-bottom: 4px;
+}
+.insightCount {
+  margin: 10px 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.insightTag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+  vertical-align: 2px;
+  background: var(--panel-3);
+  color: var(--muted);
+}
+.insightTag.danger { background: var(--danger-soft); color: var(--danger); }
+.insightTag.warn { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+.insightTag.gold { background: var(--accent-soft); color: var(--gold); }
+.insightTag.ok { background: var(--success-soft); color: var(--success); }
+.insightPage {
+  display: grid;
+  gap: 16px;
+}
+.insightCards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.insightCard {
+  --tone: var(--gold);
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--tone);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.insightCard.tone-danger { --tone: var(--danger); }
+.insightCard.tone-warn { --tone: var(--warning); }
+.insightCard.tone-ok { --tone: var(--success); }
+.insightCard:hover { border-color: var(--tone); }
+.insightCard.active {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 10%, var(--panel));
+}
+.insightCard span { color: var(--muted); font-size: 12px; }
+.insightCard b { font-size: 20px; }
+.insightCard small { color: var(--muted); font-size: 12px; }
+.insightList {
+  display: grid;
+}
+.insightRow {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) repeat(3, minmax(120px, auto));
+  align-items: center;
+  gap: 18px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.insightRow:has(> .insightRowStat:nth-child(3):last-child) {
+  grid-template-columns: minmax(240px, 1fr) repeat(2, minmax(130px, auto));
+}
+.insightRowMain {
+  display: grid;
+  gap: 4px;
+}
+.insightRowMain small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.insightRowStat {
+  display: grid;
+  gap: 2px;
+  justify-items: end;
+  text-align: right;
+  white-space: nowrap;
+}
+.insightRowStat span,
+.insightRowStat small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.insightRowStat b { font-size: 15px; }
+.insightRowStat.strong b { font-size: 17px; }
+.restockTrack {
+  margin-top: 4px;
+  height: 8px;
+  max-width: 420px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.restockTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success);
+}
+.restockTrack.danger i { background: var(--danger); }
+.restockTrack.warn i { background: var(--warning); }
+.restockTrack.muted i { background: var(--muted); }
+.paybackHead b .insightTag { vertical-align: 1px; }
+@media (max-width: 980px) {
+  .stockFilters.insightFilters {
+    grid-template-columns: 1fr 1fr !important;
+  }
+  .stockFilters.insightFilters > label { grid-column: 1 / -1; }
+  .insightCards { grid-template-columns: 1fr 1fr; }
+  .insightRow,
+  .insightRow:has(> .insightRowStat:nth-child(3):last-child) {
+    grid-template-columns: 1fr 1fr;
+  }
+  .insightRowMain { grid-column: 1 / -1; }
+  .insightRowStat { justify-items: start; text-align: left; }
+}
+@media (max-width: 620px) {
+  .stockFilters.insightFilters,
+  .insightCards { grid-template-columns: 1fr !important; }
+}
+
+/* Insumos: detalhe do lote atual quando há lote na fila */
+.supplyLotDetail {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Busca de cliente na venda: sem o contorno dourado do foco no campo interno */
+.saleClientSelectorSearch input:focus,
+.saleClientSelectorSearch input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+.saleClientSelectorSearch:focus-within {
+  border-color: var(--line-strong);
+}
+
+/* Pedidos do CRM dentro de Vendas */
+.crmOrdersSalesButton,
+.crmBackToSales {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+}
+.crmOrdersSalesButton svg,
+.crmBackToSales svg {
+  width: 17px;
+  height: 17px;
+}
+.crmOrdersSalesButton.hasPending {
+  border-color: var(--danger) !important;
+}
+.crmOrdersBadge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* Histórico de pagamentos (Vendas a receber) */
+.paymentHistoryDialog {
+  width: min(620px, calc(100vw - 32px));
+  display: grid;
+  gap: 16px;
+}
+.paymentHistoryDialog header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.paymentHistorySummary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.paymentHistorySummary > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.paymentHistorySummary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paymentHistorySummary b {
+  font-size: 18px;
+}
+.paymentHistorySummary b.ok,
+.paymentHistoryInstallments em.ok {
+  color: var(--success);
+}
+.paymentHistorySummary b.danger {
+  color: var(--danger);
+}
+.paymentHistoryList {
+  display: grid;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.paymentHistoryRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.paymentHistoryRow > span {
+  display: grid;
+  gap: 2px;
+}
+.paymentHistoryRow > span:last-child {
+  justify-items: end;
+  text-align: right;
+}
+.paymentHistoryRow small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paymentHistoryRow.untracked b:first-child {
+  color: var(--muted);
+}
+.paymentHistoryInstallments {
+  display: grid;
+  gap: 6px;
+}
+.paymentHistoryInstallments h3 {
+  margin: 0 0 2px;
+  font-size: 13px;
+}
+.paymentHistoryInstallments > div {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 14px;
+  font-size: 13px;
+}
+.paymentHistoryInstallments em {
+  font-style: normal;
+  font-weight: 800;
+  color: var(--warning);
+}
+@media (max-width: 560px) {
+  .paymentHistorySummary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Retorno por frasco: ml restantes dos frascos que já se pagaram */
+.paybackPaidInfo {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.paybackRemaining {
+  display: grid;
+  gap: 1px;
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.paybackRemaining b {
+  font-size: 17px;
+  color: var(--gold);
+}
+.paybackRemaining small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Editor do relatório de insumos: seleção + contagem física no mesmo cartão */
+.dashboardStockEditor header p {
+  font-size: 12px !important;
+  color: var(--muted) !important;
+}
+.dashboardStockEditorItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 62px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text);
+}
+.dashboardStockEditorItem.selected {
+  border-color: color-mix(in srgb, var(--gold) 60%, transparent);
+  background: var(--accent-soft);
+}
+.dashboardStockEditorItem.changed {
+  border-color: var(--gold);
+}
+.dashboardStockEditorItem label {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.dashboardStockEditorItem label input {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  accent-color: var(--gold);
+}
+.dashboardStockEditorItem label span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.dashboardStockEditorItem label b {
+  color: var(--text);
+  font-size: 13px;
+}
+.dashboardStockEditorItem label small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.dashboardStockQty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.dashboardStockQty input {
+  width: 82px !important;
+  height: 38px !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 9px !important;
+  background: var(--input, var(--panel)) !important;
+  color: var(--text) !important;
+  font-weight: 800;
+  text-align: right;
+}
+.dashboardStockQty input:focus-visible {
+  outline: none !important;
+  border-color: var(--gold) !important;
+}
+.dashboardStockQty small {
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 46px;
+}
+.dashboardStockEditor footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 6px;
+}
+.dashboardStockEditor footer button {
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-weight: 800;
+}
+.dashboardStockEditor footer button.secondary {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+/* Prioridade de recompra (esgotados) */
+.restockPriorityPick {
+  min-width: 230px;
+}
+.restockPriorityPick select {
+  height: 38px;
+  min-width: 230px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  padding: 0 10px;
+  font-weight: 700;
+}
+.restockHiddenToggle {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ─── Sazonalidade, tamanhos e descontos ───────────────────────────────── */
+.insightCard.static {
+  cursor: default;
+}
+.insightCard.static:hover {
+  border-color: var(--line);
+  border-left-color: var(--tone);
+}
+.insightToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.insightToolbar .segmented,
+.insightPage .segmented {
+  margin: 0;
+}
+.insightSubtitle,
+.insightTwoColumns h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.insightToolbar .insightSubtitle {
+  margin: 0;
+}
+.insightTwoColumns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+.insightBars {
+  display: grid;
+  gap: 8px;
+}
+.insightBarRow {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(150px, auto);
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.insightBarRow > span {
+  color: var(--muted);
+  font-weight: 700;
+}
+.insightBarRow > small {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.insightBarTrack {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.insightBarTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--gold) 55%, transparent);
+}
+.insightBarRow.best > span,
+.insightBarRow.best > small {
+  color: var(--text);
+}
+.insightBarRow.best .insightBarTrack i {
+  background: var(--gold);
+}
+.insightRowStat b.danger {
+  color: var(--danger);
+}
+.sizeShares {
+  display: grid;
+  gap: 5px;
+  margin-top: 4px;
+  max-width: 420px;
+}
+.sizeShares span {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sizeShares i {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--gold);
+  min-width: 2px;
+}
+.sizeShares i.qty {
+  background: var(--success);
+}
+.sizeShares small {
+  text-align: right;
+  font-weight: 800;
+  color: var(--text);
+}
+
+/* ─── Clientes VIP e sumidos ───────────────────────────────────────────── */
+.clientInsightsButton {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+}
+.clientInsightsButton svg {
+  width: 17px;
+  height: 17px;
+}
+.clientInsightsDialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  display: grid;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  gap: 14px;
+  overflow: hidden;
+}
+.clientInsightsDialog header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.clientInsightsDialog .segmented {
+  margin: 0;
+}
+.clientInsightsList {
+  display: grid;
+  align-content: start;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: 52vh;
+}
+.clientInsightRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.clientRank {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  color: var(--muted);
+  font-weight: 800;
+  font-size: 13px;
+}
+.clientRank.top {
+  background: var(--accent-soft);
+  color: var(--gold);
+}
+.clientInsightMain {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.clientInsightMain small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.clientInsightValue {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  white-space: nowrap;
+}
+.clientInsightValue small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.clientIdleFilters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.clientIdleFilters label {
+  display: grid;
+  gap: 5px;
+  min-width: 170px;
+}
+.clientIdleFilters label span,
+.clientMessageField span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.clientIdleFilters select {
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  padding: 0 10px;
+}
+.clientIdleFilters button {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+}
+.clientIdleFilters button svg {
+  width: 16px;
+}
+.clientMessageField {
+  display: grid;
+  gap: 5px;
+}
+.clientMessageField textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.clientMessageField textarea:focus-visible {
+  outline: none !important;
+  border-color: var(--gold);
+}
+.clientCopied {
+  margin: 0;
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 700;
+}
+.clientWhatsappButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #25d366;
+  color: #08351b;
+  font-weight: 800;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.clientWhatsappButton svg {
+  width: 16px;
+  height: 16px;
+}
+.clientNoPhone {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .insightTwoColumns {
+    grid-template-columns: 1fr;
+  }
+  .insightBarRow {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .insightBarRow > small {
+    grid-column: 2;
+    text-align: left;
+  }
+  .clientInsightRow {
+    flex-wrap: wrap;
+  }
+}
+
+/* Editor do relatório de insumos: cartões compactos e legíveis (sobrepõe o estilo antigo dos labels) */
+.dashboardStockEditor {
+  width: min(760px, calc(100vw - 30px)) !important;
+  max-height: calc(100vh - 24px) !important;
+  display: grid;
+  gap: 14px;
+}
+.dashboardStockEditor .dashboardStockEditorList {
+  gap: 8px !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem {
+  min-height: 0 !important;
+  padding: 8px 10px 8px 12px !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label {
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text) !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label b {
+  color: var(--text) !important;
+  font-size: 13px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label small {
+  color: var(--gold) !important;
+  font-size: 11px !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label input[type="checkbox"] {
+  width: 18px !important;
+  height: 18px !important;
+  flex: 0 0 18px !important;
+  accent-color: var(--gold);
+}
+.dashboardStockEditorList .dashboardStockQty input {
+  width: 76px !important;
+  height: 36px !important;
+  flex: 0 0 auto !important;
+  color: var(--text) !important;
+}
+.dashboardStockEditorList .dashboardStockQty small {
+  min-width: 0;
+  color: var(--muted) !important;
+}
+.dashboardStockEditor footer {
+  margin-top: 0 !important;
+}
+:root[data-theme="light"] .dashboardStockEditorList .dashboardStockEditorItem {
+  background: var(--panel-2);
+}
+:root[data-theme="light"] .dashboardStockEditorList .dashboardStockEditorItem.selected {
+  background: var(--accent-soft);
+}
