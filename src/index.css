@@ -17409,3 +17409,283 @@ select.sysInvalid {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* ─── Sazonalidade, tamanhos e descontos ───────────────────────────────── */
+.insightCard.static {
+  cursor: default;
+}
+.insightCard.static:hover {
+  border-color: var(--line);
+  border-left-color: var(--tone);
+}
+.insightToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.insightToolbar .segmented,
+.insightPage .segmented {
+  margin: 0;
+}
+.insightSubtitle,
+.insightTwoColumns h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.insightToolbar .insightSubtitle {
+  margin: 0;
+}
+.insightTwoColumns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+.insightBars {
+  display: grid;
+  gap: 8px;
+}
+.insightBarRow {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(150px, auto);
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.insightBarRow > span {
+  color: var(--muted);
+  font-weight: 700;
+}
+.insightBarRow > small {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.insightBarTrack {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.insightBarTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--gold) 55%, transparent);
+}
+.insightBarRow.best > span,
+.insightBarRow.best > small {
+  color: var(--text);
+}
+.insightBarRow.best .insightBarTrack i {
+  background: var(--gold);
+}
+.insightRowStat b.danger {
+  color: var(--danger);
+}
+.sizeShares {
+  display: grid;
+  gap: 5px;
+  margin-top: 4px;
+  max-width: 420px;
+}
+.sizeShares span {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sizeShares i {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--gold);
+  min-width: 2px;
+}
+.sizeShares i.qty {
+  background: var(--success);
+}
+.sizeShares small {
+  text-align: right;
+  font-weight: 800;
+  color: var(--text);
+}
+
+/* ─── Clientes VIP e sumidos ───────────────────────────────────────────── */
+.clientInsightsButton {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+}
+.clientInsightsButton svg {
+  width: 17px;
+  height: 17px;
+}
+.clientInsightsDialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  display: grid;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  gap: 14px;
+  overflow: hidden;
+}
+.clientInsightsDialog header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.clientInsightsDialog .segmented {
+  margin: 0;
+}
+.clientInsightsList {
+  display: grid;
+  align-content: start;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: 52vh;
+}
+.clientInsightRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.clientRank {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  color: var(--muted);
+  font-weight: 800;
+  font-size: 13px;
+}
+.clientRank.top {
+  background: var(--accent-soft);
+  color: var(--gold);
+}
+.clientInsightMain {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.clientInsightMain small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.clientInsightValue {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  white-space: nowrap;
+}
+.clientInsightValue small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.clientIdleFilters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.clientIdleFilters label {
+  display: grid;
+  gap: 5px;
+  min-width: 170px;
+}
+.clientIdleFilters label span,
+.clientMessageField span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.clientIdleFilters select {
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  padding: 0 10px;
+}
+.clientIdleFilters button {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+}
+.clientIdleFilters button svg {
+  width: 16px;
+}
+.clientMessageField {
+  display: grid;
+  gap: 5px;
+}
+.clientMessageField textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.clientMessageField textarea:focus-visible {
+  outline: none !important;
+  border-color: var(--gold);
+}
+.clientCopied {
+  margin: 0;
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 700;
+}
+.clientWhatsappButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #25d366;
+  color: #08351b;
+  font-weight: 800;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.clientWhatsappButton svg {
+  width: 16px;
+  height: 16px;
+}
+.clientNoPhone {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .insightTwoColumns {
+    grid-template-columns: 1fr;
+  }
+  .insightBarRow {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .insightBarRow > small {
+    grid-column: 2;
+    text-align: left;
+  }
+  .clientInsightRow {
+    flex-wrap: wrap;
+  }
+}

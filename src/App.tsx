@@ -74,6 +74,9 @@ import {
   Link2,
   MoreHorizontal,
   PieChart,
+  Star,
+  Tag,
+  MessageCircle,
 } from "lucide-react";
 import { automaticPackaging, packaging, packagingOptions, PACKAGING_RULES } from "./packaging";
 import { captureReport } from "./report";
@@ -228,6 +231,8 @@ type V = SourceIdentity & {
   discount?: { percent: number; reason?: string };
   /** Identificador do pedido no CRM que originou esta venda. */
   crmRequestId?: string;
+  /** Motivo do desconto informado ao lançar a venda (opcional). */
+  discountReason?: string;
   /** Pagamentos registrados pela baixa em Vendas a receber. */
   paymentHistory?: { date: string; amount: number; recordedAt?: string }[];
 };
@@ -1565,6 +1570,7 @@ function System({ session }: { session: Session }) {
   }
   // Pedidos do CRM: undefined = carregando; null = migração ainda não aplicada no banco.
   const [crmOrders, setCrmOrders] = useState<CrmOrdersSnapshot | null | undefined>(undefined);
+  const [clientInsightsOpen, setClientInsightsOpen] = useState(false);
   const crmOrdersMissing = useRef(false);
   async function refreshCrmOrders() {
     try {
@@ -2197,6 +2203,11 @@ const action =
                 <ChevronLeft /> Voltar
               </button>
             ) : null}
+            {page === "clients" ? (
+              <button className="secondary clientInsightsButton" onClick={() => setClientInsightsOpen(true)}>
+                <Star /> VIP e sumidos
+              </button>
+            ) : null}
             {page === "sales" ? (
               <button
                 className={"secondary crmOrdersSalesButton" + (crmPendingCount ? " hasPending" : "")}
@@ -2263,6 +2274,9 @@ const action =
             ) : null}
           </div>
         </header>
+        {clientInsightsOpen ? (
+          <ClientInsightsDialog d={data} close={() => setClientInsightsOpen(false)} />
+        ) : null}
         {saleTypeChooserOpen ? (
           <div
             className="overlay saleTypeChooserOverlay"
@@ -13067,6 +13081,18 @@ function Finance({
   const currentInsight = FINANCE_INSIGHTS.find((insight) => insight.id === view);
   const payback = useMemo(() => bottlePaybackRows(d), [d]);
   const idleRows = useMemo(() => stockIdleRows(d), [d]);
+  const periodText = customRange
+    ? `o período ${rangeLabel(rangeStart, rangeEnd)}`
+    : periodMonthLabel(month);
+  const sizePreview = useMemo(() => {
+    const rows = decantSizeRows(d, metrics.sales);
+    return rows.length ? rows.reduce((top, row) => (row.revenue > top.revenue ? row : top), rows[0]) : undefined;
+  }, [d, metrics.sales]);
+  const discountPreview = useMemo(
+    () => discountLines(d, metrics.sales).lines.reduce((sum, line) => sum + line.discount, 0),
+    [d, metrics.sales],
+  );
+  const seasonPreview = useMemo(() => seasonalityData(d, "all"), [d]);
   const idle60 = idleRows
     .filter((row) => row.idleDays >= 60)
     .reduce((acc, row) => ({ value: acc.value + row.value, count: acc.count + 1 }), { value: 0, count: 0 });
@@ -13112,7 +13138,15 @@ function Finance({
           {FINANCE_INSIGHTS.map((insight) => {
             const Icon = insight.icon;
             const preview =
-              insight.id === "dre"
+              insight.id === "sizes"
+                ? sizePreview
+                  ? { value: sizePreview.key, label: `Mais vende em valor · ${brl(sizePreview.revenue)} no período` }
+                  : { value: "—", label: "Sem vendas no período" }
+                : insight.id === "discounts"
+                  ? { value: brl(discountPreview), label: "Dado em desconto no período (sobre a tabela)" }
+                  : insight.id === "seasonality"
+                    ? { value: WEEKDAY_NAMES[seasonPreview.bestWeekday], label: `Melhor dia · melhor mês: ${MONTH_NAMES[seasonPreview.bestMonth]}` }
+                    : insight.id === "dre"
                 ? { value: brl(metrics.profit), label: "Lucro estimado no período" }
                 : insight.id === "stock"
                   ? { value: brl(inventoryCost), label: "Custo dos ml disponíveis hoje" }
@@ -13194,6 +13228,12 @@ function Finance({
             <InventoryWorth d={d} />
           ) : view === "orders" ? (
             <ProfitControl d={d} sales={metrics.sales} set={set} notify={notify} initiallyOpen />
+          ) : view === "sizes" ? (
+            <DecantSizeInsight d={d} sales={metrics.sales} periodLabel={periodText} />
+          ) : view === "discounts" ? (
+            <DiscountInsight d={d} sales={metrics.sales} periodLabel={periodText} />
+          ) : view === "seasonality" ? (
+            <SeasonalityInsight d={d} />
           ) : view === "idle" ? (
             <StockIdle rows={idleRows} />
           ) : view === "restock" ? (
@@ -13210,7 +13250,16 @@ function Finance({
 
 // ─── Informativos do Resumo financeiro ───────────────────────────────────────
 
-type FinanceInsightId = "dre" | "stock" | "orders" | "payback" | "idle" | "restock";
+type FinanceInsightId =
+  | "dre"
+  | "stock"
+  | "orders"
+  | "payback"
+  | "idle"
+  | "restock"
+  | "sizes"
+  | "discounts"
+  | "seasonality";
 const FINANCE_INSIGHTS: {
   id: FinanceInsightId;
   title: string;
@@ -13226,6 +13275,30 @@ const FINANCE_INSIGHTS: {
     icon: ReceiptText,
     tone: "gold",
     usesPeriod: true,
+  },
+  {
+    id: "sizes",
+    title: "Tamanhos de decante",
+    description: "Qual fração (2, 5, 10 ml ou APC) mais vende em valor e quantidade, e o lucro por ml.",
+    icon: SlidersHorizontal,
+    tone: "teal",
+    usesPeriod: true,
+  },
+  {
+    id: "discounts",
+    title: "Quanto os descontos custaram",
+    description: "Desconto dado sobre a tabela por mês, por perfume e por motivo.",
+    icon: Tag,
+    tone: "rose",
+    usesPeriod: true,
+  },
+  {
+    id: "seasonality",
+    title: "Sazonalidade",
+    description: "Meses e dias da semana que mais vendem e as próximas datas comerciais.",
+    icon: CalendarDays,
+    tone: "gold",
+    usesPeriod: false,
   },
   {
     id: "stock",
@@ -14250,6 +14323,757 @@ function RestockForecast({ d, set }: { d: D; set: any }) {
             {showHidden ? "Esconder" : "Mostrar"} {hiddenCount} perfume(s) fora da reposição
           </button>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+// ─── Novos informativos: sazonalidade, tamanhos de decante e descontos ───────
+
+const MONTH_NAMES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const MONTH_FULL = [
+  "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+];
+const WEEKDAY_NAMES = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+
+const revenueSales = (sales: V[]) =>
+  sales.filter((sale) => sale.status !== "cancelled" && !isNoCost(sale) && sale.date);
+
+function nthWeekdayOfMonth(year: number, month: number, weekday: number, nth: number) {
+  const first = new Date(year, month, 1);
+  const offset = (weekday - first.getDay() + 7) % 7;
+  return new Date(year, month, 1 + offset + (nth - 1) * 7);
+}
+function lastWeekdayOfMonth(year: number, month: number, weekday: number) {
+  const last = new Date(year, month + 1, 0);
+  const offset = (last.getDay() - weekday + 7) % 7;
+  return new Date(year, month, last.getDate() - offset);
+}
+/** Datas comerciais fortes no Brasil, para o ano informado. */
+function commercialDates(year: number) {
+  return [
+    { name: "Dia do Consumidor", date: new Date(year, 2, 15) },
+    { name: "Dia das Mães", date: nthWeekdayOfMonth(year, 4, 0, 2) },
+    { name: "Dia dos Namorados", date: new Date(year, 5, 12) },
+    { name: "Dia dos Pais", date: nthWeekdayOfMonth(year, 7, 0, 2) },
+    { name: "Dia do Cliente", date: new Date(year, 8, 15) },
+    { name: "Black Friday", date: lastWeekdayOfMonth(year, 10, 5) },
+    { name: "Natal", date: new Date(year, 11, 25) },
+  ];
+}
+
+function InsightBars({
+  rows,
+  highlight,
+}: {
+  rows: { label: string; value: number; detail: string }[];
+  highlight?: string;
+}) {
+  const max = Math.max(1, ...rows.map((row) => row.value));
+  return (
+    <div className="insightBars">
+      {rows.map((row) => (
+        <div key={row.label} className={"insightBarRow" + (row.label === highlight ? " best" : "")}>
+          <span>{row.label}</span>
+          <div className="insightBarTrack">
+            <i style={{ width: `${row.value > 0 ? Math.max(2, (row.value / max) * 100) : 0}%` }} />
+          </div>
+          <small>{row.detail}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function seasonalityData(d: D, scope: "12m" | "all") {
+  const cutoff = (() => {
+    const date = new Date(`${today()}T12:00:00`);
+    date.setMonth(date.getMonth() - 12);
+    return date.toISOString().slice(0, 10);
+  })();
+  const sales = revenueSales(d.sales).filter((sale) => scope === "all" || sale.date >= cutoff);
+  const months = MONTH_NAMES.map(() => ({ revenue: 0, orders: 0, years: new Set<string>() }));
+  const weekdays = WEEKDAY_NAMES.map(() => ({ revenue: 0, orders: 0 }));
+  sales.forEach((sale) => {
+    const date = new Date(`${sale.date.slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(date.getTime())) return;
+    const month = months[date.getMonth()];
+    month.revenue += sale.total;
+    month.orders += 1;
+    month.years.add(sale.date.slice(0, 4));
+    weekdays[date.getDay()].revenue += sale.total;
+    weekdays[date.getDay()].orders += 1;
+  });
+  const bestMonth = months.reduce((best, item, index) => (item.revenue > months[best].revenue ? index : best), 0);
+  const bestWeekday = weekdays.reduce((best, item, index) => (item.revenue > weekdays[best].revenue ? index : best), 0);
+  return { sales, months, weekdays, bestMonth, bestWeekday };
+}
+
+function SeasonalityInsight({ d }: { d: D }) {
+  const [scope, setScope] = useState<"12m" | "all">("all");
+  const [metric, setMetric] = useState<"revenue" | "orders">("revenue");
+  const data = useMemo(() => seasonalityData(d, scope), [d, scope]);
+  const total = data.sales.reduce((sum, sale) => sum + sale.total, 0);
+  const monthRows = data.months.map((month, index) => ({
+    label: MONTH_NAMES[index],
+    value: metric === "revenue" ? month.revenue : month.orders,
+    detail:
+      metric === "revenue"
+        ? `${brl(month.revenue)}${month.years.size > 1 ? ` · ${month.years.size} anos` : ""}`
+        : `${month.orders} pedido(s)`,
+  }));
+  const weekdayRows = data.weekdays.map((day, index) => ({
+    label: WEEKDAY_NAMES[index],
+    value: metric === "revenue" ? day.revenue : day.orders,
+    detail:
+      metric === "revenue"
+        ? `${brl(day.revenue)} · ticket ${brl(day.orders ? day.revenue / day.orders : 0)}`
+        : `${day.orders} pedido(s)`,
+  }));
+  const best = (rows: { label: string; value: number }[]) =>
+    rows.reduce((top, row) => (row.value > top.value ? row : top), rows[0]);
+  const now = new Date(`${today()}T12:00:00`);
+  const upcoming = [...commercialDates(now.getFullYear()), ...commercialDates(now.getFullYear() + 1)]
+    .filter((item) => item.date >= new Date(now.getFullYear(), now.getMonth(), now.getDate()))
+    .slice(0, 4);
+  const monthAverage = data.months.reduce((sum, month) => sum + month.revenue, 0) / 12;
+  return (
+    <div className="insightPage">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Sazonalidade</span>
+            <h2>Quando a DAF mais vende</h2>
+            <p>Meses e dias da semana mais fortes, para planejar compras e promoções.</p>
+          </div>
+          <CalendarDays />
+        </div>
+        <div className="insightCards">
+          <div className="insightCard tone-gold static">
+            <span>Melhor mês</span>
+            <b>{MONTH_FULL[data.bestMonth].replace(/^./, (c) => c.toUpperCase())}</b>
+            <small>{brl(data.months[data.bestMonth].revenue)} · {data.months[data.bestMonth].orders} pedido(s)</small>
+          </div>
+          <div className="insightCard tone-ok static">
+            <span>Melhor dia da semana</span>
+            <b>{WEEKDAY_NAMES[data.bestWeekday]}</b>
+            <small>
+              {total ? ((data.weekdays[data.bestWeekday].revenue / total) * 100).toFixed(0) : 0}% do faturamento
+            </small>
+          </div>
+          <div className="insightCard tone-warn static">
+            <span>Dia mais fraco</span>
+            <b>{best(weekdayRows.map((row) => ({ ...row, value: -row.value }))).label}</b>
+            <small>bom dia para ação de reativação ou cupom</small>
+          </div>
+          <div className="insightCard static">
+            <span>Base analisada</span>
+            <b>{data.sales.length} pedido(s)</b>
+            <small>{brl(total)} · {scope === "all" ? "todo o histórico" : "últimos 12 meses"}</small>
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <div className="insightToolbar">
+          <div className="segmented">
+            <button className={scope === "all" ? "active" : ""} onClick={() => setScope("all")}>Todo o histórico</button>
+            <button className={scope === "12m" ? "active" : ""} onClick={() => setScope("12m")}>Últimos 12 meses</button>
+          </div>
+          <div className="segmented">
+            <button className={metric === "revenue" ? "active" : ""} onClick={() => setMetric("revenue")}>Faturamento</button>
+            <button className={metric === "orders" ? "active" : ""} onClick={() => setMetric("orders")}>Pedidos</button>
+          </div>
+        </div>
+        <div className="insightTwoColumns">
+          <div>
+            <h3>Por mês do ano</h3>
+            <InsightBars rows={monthRows} highlight={best(monthRows).label} />
+          </div>
+          <div>
+            <h3>Por dia da semana</h3>
+            <InsightBars rows={weekdayRows} highlight={best(weekdayRows).label} />
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <h3 className="insightSubtitle">Próximas datas comerciais</h3>
+        <div className="insightList">
+          {upcoming.map((item) => {
+            const month = data.months[item.date.getMonth()];
+            const days = Math.round((item.date.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / DAY_MS);
+            const strong = monthAverage > 0 && month.revenue > monthAverage * 1.1;
+            return (
+              <div key={item.name + item.date.toISOString()} className="insightRow">
+                <div className="insightRowMain">
+                  <b>
+                    {item.name}
+                    <em className={"insightTag " + (days <= 30 ? "danger" : "gold")}>
+                      {days === 0 ? "hoje" : `em ${days} dia(s)`}
+                    </em>
+                  </b>
+                  <small>
+                    {item.date.toLocaleDateString("pt-BR")} · {MONTH_FULL[item.date.getMonth()]} costuma faturar{" "}
+                    {brl(month.revenue / Math.max(1, month.years.size))}
+                    {monthAverage > 0
+                      ? strong
+                        ? " (acima da média: reforce estoque dos best-sellers)"
+                        : " (abaixo da média: bom momento para promoção)"
+                      : ""}
+                  </small>
+                </div>
+                <div className="insightRowStat">
+                  <span>Comprar estoque até</span>
+                  <b>{new Date(item.date.getTime() - 20 * DAY_MS).toLocaleDateString("pt-BR")}</b>
+                  <small>~20 dias antes</small>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <small className="paybackNote">
+          Considera as vendas não canceladas (sem brindes), incluindo marketplaces. Em "Todo o
+          histórico", meses que aparecem em mais de um ano somam os anos. Na lista de datas, o valor
+          do mês é a média por ano.
+        </small>
+      </div>
+    </div>
+  );
+}
+
+/** Preço de tabela do item no frasco em que foi vendido (ou no frasco atual). */
+function tablePriceFor(item: L, d: D) {
+  const product = d.products.find((p) => p.id === item.productId);
+  if (!product?.bottlePrices) return undefined;
+  const table =
+    product.bottlePrices[String(item.bottleNumber || product.bottleNumber || 1)] ||
+    product.bottlePrices[String(product.bottleNumber || 1)];
+  const value = item.isApc ? table?.apc : table?.decants?.[String(item.ml)];
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function decantSizeRows(d: D, sales: V[]) {
+  const groups = new Map<string, { key: string; order: number; items: number; ml: number; revenue: number; cost: number; estimated: number }>();
+  revenueSales(sales).forEach((sale) => {
+    const shares = saleItemRevenues(sale, d);
+    const allPriced = sale.items.every((item) => Number.isFinite(item.unitPrice) || tablePriceFor(item, d) !== undefined);
+    sale.items.forEach((item, index) => {
+      const ml = Number(item.ml) || 0;
+      const key = item.isApc ? "APC" : `${ml.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ml`;
+      const product = d.products.find((p) => p.id === item.productId);
+      const group = groups.get(key) || {
+        key,
+        order: item.isApc ? 10_000 : ml,
+        items: 0,
+        ml: 0,
+        revenue: 0,
+        cost: 0,
+        estimated: 0,
+      };
+      group.items += 1;
+      group.ml += ml;
+      group.revenue += shares[index];
+      group.cost += ml * Number(item.unitCost ?? product?.cost ?? 0);
+      if (!allPriced && sale.items.length > 1) group.estimated += 1;
+      groups.set(key, group);
+    });
+  });
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      profit: group.revenue - group.cost,
+      margin: group.revenue ? ((group.revenue - group.cost) / group.revenue) * 100 : 0,
+      profitPerMl: group.ml ? (group.revenue - group.cost) / group.ml : 0,
+    }))
+    .sort((a, b) => a.order - b.order);
+}
+
+function DecantSizeInsight({ d, sales, periodLabel }: { d: D; sales: V[]; periodLabel: string }) {
+  const rows = useMemo(() => decantSizeRows(d, sales), [d, sales]);
+  const totalRevenue = rows.reduce((sum, row) => sum + row.revenue, 0);
+  const totalItems = rows.reduce((sum, row) => sum + row.items, 0);
+  const pick = (score: (row: (typeof rows)[number]) => number) =>
+    rows.length ? rows.reduce((top, row) => (score(row) > score(top) ? row : top), rows[0]) : undefined;
+  const byValue = pick((row) => row.revenue);
+  const byQty = pick((row) => row.items);
+  const byProfitMl = pick((row) => row.profitPerMl);
+  const estimated = rows.reduce((sum, row) => sum + row.estimated, 0);
+  const pct = (value: number, total: number) => (total ? `${((value / total) * 100).toFixed(0)}%` : "0%");
+  return (
+    <div className="insightPage">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Tamanhos de decante</span>
+            <h2>Qual fração mais vende</h2>
+            <p>Valor, quantidade e lucro de cada tamanho em {periodLabel}.</p>
+          </div>
+          <SlidersHorizontal />
+        </div>
+        {!rows.length ? (
+          <p className="empty">Nenhuma venda no período.</p>
+        ) : (
+          <div className="insightCards">
+            <div className="insightCard tone-gold static">
+              <span>Mais vende em valor</span>
+              <b>{byValue?.key}</b>
+              <small>{brl(byValue?.revenue || 0)} · {pct(byValue?.revenue || 0, totalRevenue)} do faturamento</small>
+            </div>
+            <div className="insightCard tone-ok static">
+              <span>Mais vende em quantidade</span>
+              <b>{byQty?.key}</b>
+              <small>{byQty?.items} item(ns) · {pct(byQty?.items || 0, totalItems)} dos itens</small>
+            </div>
+            <div className="insightCard tone-warn static">
+              <span>Maior lucro por ml</span>
+              <b>{byProfitMl?.key}</b>
+              <small>{brl(byProfitMl?.profitPerMl || 0)} por ml · margem {byProfitMl?.margin.toFixed(0)}%</small>
+            </div>
+            <div className="insightCard static">
+              <span>Itens vendidos</span>
+              <b>{totalItems}</b>
+              <small>{brl(totalRevenue)} em {rows.length} tamanho(s)</small>
+            </div>
+          </div>
+        )}
+      </div>
+      {rows.length ? (
+        <div className="panel">
+          <div className="insightList">
+            {rows.map((row) => (
+              <div key={row.key} className="insightRow sizeRow">
+                <div className="insightRowMain">
+                  <b>
+                    {row.key}
+                    {row === byValue ? <em className="insightTag gold">mais vende em valor</em> : null}
+                    {row === byQty ? <em className="insightTag ok">mais vende em quantidade</em> : null}
+                  </b>
+                  <div className="sizeShares">
+                    <span>
+                      Valor <i style={{ width: `${totalRevenue ? (row.revenue / totalRevenue) * 100 : 0}%` }} />
+                      <small>{pct(row.revenue, totalRevenue)}</small>
+                    </span>
+                    <span>
+                      Quantidade <i className="qty" style={{ width: `${totalItems ? (row.items / totalItems) * 100 : 0}%` }} />
+                      <small>{pct(row.items, totalItems)}</small>
+                    </span>
+                  </div>
+                </div>
+                <div className="insightRowStat">
+                  <span>Vendido</span>
+                  <b>{brl(row.revenue)}</b>
+                  <small>{row.items} item(ns) · {formatInsightMl(row.ml)}</small>
+                </div>
+                <div className="insightRowStat">
+                  <span>Lucro</span>
+                  <b>{brl(row.profit)}</b>
+                  <small>margem {row.margin.toFixed(0)}%</small>
+                </div>
+                <div className="insightRowStat strong">
+                  <span>Lucro por ml</span>
+                  <b>{brl(row.profitPerMl)}</b>
+                </div>
+              </div>
+            ))}
+          </div>
+          <small className="paybackNote">
+            Valor de cada item: o total do pedido dividido pelo preço de cada item (preço do CRM ou
+            tabela do frasco). Custo: ml × custo por ml do frasco. Sem brindes e vendas canceladas.
+            {estimated
+              ? ` ${estimated} item(ns) estavam em pedidos com perfume sem preço de tabela; nesses, a divisão segue o custo e a margem fica igual entre os itens do pedido.`
+              : ""}
+          </small>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type DiscountLine = {
+  sale: V;
+  item: L;
+  table: number;
+  sold: number;
+  discount: number;
+  cost: number;
+  reason: string;
+};
+
+/**
+ * Desconto de cada item = preço de tabela − valor vendido. Só entram vendas diretas em
+ * que todos os itens têm preço de tabela; o total do pedido é dividido pelos itens
+ * proporcionalmente à tabela.
+ */
+function discountLines(d: D, sales: V[]) {
+  const lines: DiscountLine[] = [];
+  let unpriced = 0;
+  revenueSales(sales)
+    .filter((sale) => !isMarketplaceSale(sale))
+    .forEach((sale) => {
+      const tables = sale.items.map((item) => tablePriceFor(item, d));
+      if (tables.some((value) => value === undefined)) {
+        unpriced += 1;
+        return;
+      }
+      const tableTotal = (tables as number[]).reduce((sum, value) => sum + value, 0);
+      if (!tableTotal) return;
+      const reason =
+        sale.discount?.reason?.trim() ||
+        sale.discountReason?.trim() ||
+        "Sem motivo registrado";
+      sale.items.forEach((item, index) => {
+        const table = tables[index] as number;
+        const sold = (sale.total * table) / tableTotal;
+        const product = d.products.find((p) => p.id === item.productId);
+        lines.push({
+          sale,
+          item,
+          table,
+          sold,
+          discount: Math.max(0, table - sold),
+          cost: (Number(item.ml) || 0) * Number(item.unitCost ?? product?.cost ?? 0),
+          reason,
+        });
+      });
+    });
+  return { lines, unpriced };
+}
+
+function DiscountInsight({ d, sales, periodLabel }: { d: D; sales: V[]; periodLabel: string }) {
+  const [group, setGroup] = useState<"perfume" | "reason">("perfume");
+  const period = useMemo(() => discountLines(d, sales), [d, sales]);
+  const monthly = useMemo(() => {
+    const start = new Date(`${today()}T12:00:00`);
+    start.setDate(1);
+    start.setMonth(start.getMonth() - 11);
+    const from = start.toISOString().slice(0, 10);
+    const { lines } = discountLines(d, d.sales.filter((sale) => sale.date >= from));
+    const map = new Map<string, { table: number; discount: number }>();
+    for (let index = 0; index < 12; index++) {
+      const date = new Date(start);
+      date.setMonth(start.getMonth() + index);
+      map.set(date.toISOString().slice(0, 7), { table: 0, discount: 0 });
+    }
+    lines.forEach((line) => {
+      const entry = map.get(line.sale.date.slice(0, 7));
+      if (!entry) return;
+      entry.table += line.table;
+      entry.discount += line.discount;
+    });
+    return [...map.entries()].map(([month, value]) => ({
+      label: `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]}/${month.slice(2, 4)}`,
+      value: value.discount,
+      detail: `${brl(value.discount)} · ${value.table ? ((value.discount / value.table) * 100).toFixed(1).replace(".", ",") : "0"}% da tabela`,
+    }));
+  }, [d]);
+  const lines = period.lines;
+  const table = lines.reduce((sum, line) => sum + line.table, 0);
+  const sold = lines.reduce((sum, line) => sum + line.sold, 0);
+  const discount = lines.reduce((sum, line) => sum + line.discount, 0);
+  const cost = lines.reduce((sum, line) => sum + line.cost, 0);
+  const marginAtTable = table ? ((table - cost) / table) * 100 : 0;
+  const marginSold = sold ? ((sold - cost) / sold) * 100 : 0;
+  const discountedOrders = new Set(lines.filter((line) => line.discount > 0.01).map((line) => line.sale.id)).size;
+  const orders = new Set(lines.map((line) => line.sale.id)).size;
+  type DiscountGroup = { key: string; discount: number; table: number; items: number; orders: Set<number> };
+  const groupMap = new Map<string, DiscountGroup>();
+  lines
+    .filter((line) => line.discount > 0.01)
+    .forEach((line) => {
+      const product = d.products.find((p) => p.id === line.item.productId);
+      const key =
+        group === "perfume" ? (product ? `${product.brand} ${product.name}` : "Perfume removido") : line.reason;
+      const entry = groupMap.get(key) || { key, discount: 0, table: 0, items: 0, orders: new Set<number>() };
+      entry.discount += line.discount;
+      entry.table += line.table;
+      entry.items += 1;
+      entry.orders.add(line.sale.id);
+      groupMap.set(key, entry);
+    });
+  const grouped = [...groupMap.values()].sort((a, b) => b.discount - a.discount);
+  return (
+    <div className="insightPage">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Descontos</span>
+            <h2>Quanto os descontos custaram</h2>
+            <p>Diferença entre o preço de tabela e o valor vendido em {periodLabel}.</p>
+          </div>
+          <Tag />
+        </div>
+        <div className="insightCards">
+          <div className="insightCard tone-danger static">
+            <span>Total dado em desconto</span>
+            <b>{brl(discount)}</b>
+            <small>{table ? ((discount / table) * 100).toFixed(1).replace(".", ",") : "0"}% do valor de tabela</small>
+          </div>
+          <div className="insightCard tone-warn static">
+            <span>Margem perdida</span>
+            <b>{(marginAtTable - marginSold).toFixed(1).replace(".", ",")} p.p.</b>
+            <small>
+              de {marginAtTable.toFixed(0)}% (tabela) para {marginSold.toFixed(0)}% (vendido)
+            </small>
+          </div>
+          <div className="insightCard static">
+            <span>Pedidos com desconto</span>
+            <b>{discountedOrders} de {orders}</b>
+            <small>vendas diretas com preço de tabela</small>
+          </div>
+          <div className="insightCard tone-ok static">
+            <span>Vendido × tabela</span>
+            <b>{brl(sold)}</b>
+            <small>tabela: {brl(table)}</small>
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <h3 className="insightSubtitle">Desconto por mês (últimos 12 meses)</h3>
+        <InsightBars rows={monthly} />
+      </div>
+      <div className="panel">
+        <div className="insightToolbar">
+          <h3 className="insightSubtitle">Onde o desconto foi dado · {periodLabel}</h3>
+          <div className="segmented">
+            <button className={group === "perfume" ? "active" : ""} onClick={() => setGroup("perfume")}>Por perfume</button>
+            <button className={group === "reason" ? "active" : ""} onClick={() => setGroup("reason")}>Por motivo</button>
+          </div>
+        </div>
+        {!grouped.length ? (
+          <p className="empty">Nenhum desconto no período.</p>
+        ) : (
+          <div className="insightList">
+            {grouped.map((entry) => (
+              <div key={entry.key} className="insightRow">
+                <div className="insightRowMain">
+                  <b>{entry.key}</b>
+                  <small>
+                    {entry.items} item(ns) em {entry.orders.size} pedido(s) · {((entry.discount / entry.table) * 100).toFixed(0)}% abaixo da tabela
+                  </small>
+                </div>
+                <div className="insightRowStat">
+                  <span>Tabela</span>
+                  <b>{brl(entry.table)}</b>
+                </div>
+                <div className="insightRowStat strong">
+                  <span>Desconto (lucro perdido)</span>
+                  <b className="danger">{brl(entry.discount)}</b>
+                  <small>{discount ? ((entry.discount / discount) * 100).toFixed(0) : 0}% do total</small>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <small className="paybackNote">
+          Desconto = preço de tabela do frasco (cadastrado no Dashboard) − valor vendido. Cada real de
+          desconto sai direto do lucro. Entram só vendas diretas em que todos os perfumes têm preço de
+          tabela
+          {period.unpriced ? ` (${period.unpriced} pedido(s) do período ficaram de fora por falta de preço)` : ""}.
+          O motivo vem do pedido do CRM ou do campo "Motivo do desconto" da venda.
+        </small>
+      </div>
+    </div>
+  );
+}
+
+// ─── Clientes VIP e clientes sumidos ─────────────────────────────────────────
+
+type ClientStats = {
+  client: C;
+  orders: number;
+  total: number;
+  first: string;
+  last: string;
+  idleDays: number;
+  ticket: number;
+  intervalDays?: number;
+};
+
+function clientStatsList(d: D) {
+  const map = new Map<number, { orders: number; total: number; dates: string[] }>();
+  d.sales.forEach((sale) => {
+    if (sale.status === "cancelled" || isMarketplaceSale(sale) || !sale.clientId || !sale.date) return;
+    const entry = map.get(sale.clientId) || { orders: 0, total: 0, dates: [] };
+    entry.orders += 1;
+    entry.total += isNoCost(sale) ? 0 : sale.total;
+    entry.dates.push(sale.date.slice(0, 10));
+    map.set(sale.clientId, entry);
+  });
+  const list: ClientStats[] = [];
+  map.forEach((entry, clientId) => {
+    const client = d.clients.find((item) => item.id === clientId);
+    if (!client) return;
+    const dates = [...new Set(entry.dates)].sort();
+    const first = dates[0];
+    const last = dates[dates.length - 1];
+    list.push({
+      client,
+      orders: entry.orders,
+      total: entry.total,
+      first,
+      last,
+      idleDays: daysSince(last) ?? 0,
+      ticket: entry.orders ? entry.total / entry.orders : 0,
+      intervalDays: dates.length > 1 ? (daysSince(first, last) ?? 0) / (dates.length - 1) : undefined,
+    });
+  });
+  return list;
+}
+
+/** Número no formato do WhatsApp (55 + DDD sem zero + número). */
+function whatsappNumber(phone?: string) {
+  let digits = String(phone || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("55") && digits.length >= 12) digits = digits.slice(2);
+  digits = digits.replace(/^0+/, "");
+  if (digits.length < 10 || digits.length > 11) return "";
+  return `55${digits}`;
+}
+
+const DEFAULT_REACTIVATION_MESSAGE =
+  "Oi, {nome}! Tudo bem? Aqui é da DAF Splits. Faz um tempinho que você não leva seus decants e chegaram novidades que acho que você vai gostar. Quer que eu te mande as opções?";
+
+function ClientInsightsDialog({ d, close }: { d: D; close: () => void }) {
+  const [tab, setTab] = useState<"vip" | "idle">("vip");
+  const [idleDays, setIdleDays] = useState("60");
+  const [minOrders, setMinOrders] = useState("2");
+  const [message, setMessage] = useState(DEFAULT_REACTIVATION_MESSAGE);
+  const [copied, setCopied] = useState("");
+  const stats = useMemo(() => clientStatsList(d), [d]);
+  const vip = [...stats].sort((a, b) => b.total - a.total || b.orders - a.orders).slice(0, 25);
+  const vipTotal = stats.reduce((sum, item) => sum + item.total, 0);
+  const idle = stats
+    .filter((item) => item.orders >= Number(minOrders) && item.idleDays >= Number(idleDays))
+    .sort((a, b) => b.total - a.total);
+  const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+  const link = (item: ClientStats) => {
+    const number = whatsappNumber(item.client.phone);
+    if (!number) return "";
+    const text = message.replace(/\{nome\}/g, firstName(item.client.name));
+    return `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
+  };
+  async function copyList() {
+    const text = idle
+      .map((item) => `${item.client.name} — ${item.client.phone || "sem telefone"} — última compra ${shortDateBR(item.last)}`)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("Lista copiada.");
+    } catch {
+      setCopied("Não foi possível copiar.");
+    }
+    window.setTimeout(() => setCopied(""), 2500);
+  }
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <div className="systemDialog clientInsightsDialog" role="dialog" aria-labelledby="client-insights-title">
+        <header>
+          <div>
+            <small>CLIENTES</small>
+            <h2 id="client-insights-title">Clientes VIP e clientes sumidos</h2>
+            <p>Quem mais compra e quem comprava sempre e parou. Vendas diretas, sem canceladas.</p>
+          </div>
+          <button type="button" onClick={close} aria-label="Fechar">
+            <X />
+          </button>
+        </header>
+        <div className="segmented">
+          <button className={tab === "vip" ? "active" : ""} onClick={() => setTab("vip")}>
+            VIP ({Math.min(25, stats.length)})
+          </button>
+          <button className={tab === "idle" ? "active" : ""} onClick={() => setTab("idle")}>
+            Sumidos ({idle.length})
+          </button>
+        </div>
+        {tab === "vip" ? (
+          <div className="clientInsightsList">
+            {vip.map((item, index) => (
+              <div key={item.client.id} className="clientInsightRow">
+                <span className={"clientRank" + (index < 3 ? " top" : "")}>{index + 1}</span>
+                <div className="clientInsightMain">
+                  <b>{item.client.name}</b>
+                  <small>
+                    {item.orders} pedido(s) · ticket médio {brl(item.ticket)} · cliente desde {shortDateBR(item.first)} ·
+                    última compra {shortDateBR(item.last)}
+                    {item.idleDays >= 60 ? <em className="insightTag warn">sem comprar há {item.idleDays} dias</em> : null}
+                  </small>
+                </div>
+                <div className="clientInsightValue">
+                  <b>{brl(item.total)}</b>
+                  <small>{vipTotal ? ((item.total / vipTotal) * 100).toFixed(1).replace(".", ",") : 0}% do faturamento</small>
+                </div>
+              </div>
+            ))}
+            {!vip.length ? <p className="empty">Nenhuma venda direta com cliente cadastrado.</p> : null}
+          </div>
+        ) : (
+          <>
+            <div className="clientIdleFilters">
+              <label>
+                <span>Sem comprar há</span>
+                <SysSelect value={idleDays} onChange={(event) => setIdleDays(event.target.value)}>
+                  <option value="60">60+ dias</option>
+                  <option value="90">90+ dias</option>
+                  <option value="120">120+ dias</option>
+                  <option value="180">180+ dias</option>
+                </SysSelect>
+              </label>
+              <label>
+                <span>Comprou pelo menos</span>
+                <SysSelect value={minOrders} onChange={(event) => setMinOrders(event.target.value)}>
+                  <option value="2">2 pedidos</option>
+                  <option value="3">3 pedidos</option>
+                  <option value="5">5 pedidos</option>
+                </SysSelect>
+              </label>
+              <button type="button" className="secondary" onClick={copyList} disabled={!idle.length}>
+                <Copy /> Copiar lista
+              </button>
+            </div>
+            <label className="clientMessageField">
+              <span>Mensagem do WhatsApp ({"{nome}"} vira o primeiro nome do cliente)</span>
+              <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={3} />
+            </label>
+            {copied ? <p className="clientCopied">{copied}</p> : null}
+            <div className="clientInsightsList">
+              {idle.map((item) => {
+                const href = link(item);
+                return (
+                  <div key={item.client.id} className="clientInsightRow">
+                    <div className="clientInsightMain">
+                      <b>{item.client.name}</b>
+                      <small>
+                        {item.orders} pedido(s) · {brl(item.total)} no total · última compra {shortDateBR(item.last)} (há{" "}
+                        {item.idleDays} dias)
+                        {item.intervalDays ? ` · comprava a cada ~${Math.max(1, Math.round(item.intervalDays))} dias` : ""}
+                      </small>
+                    </div>
+                    {href ? (
+                      <a className="clientWhatsappButton" href={href} target="_blank" rel="noreferrer">
+                        <MessageCircle /> WhatsApp
+                      </a>
+                    ) : (
+                      <span className="clientNoPhone">Sem telefone válido</span>
+                    )}
+                  </div>
+                );
+              })}
+              {!idle.length ? (
+                <p className="empty">Nenhum cliente frequente sumido com esses filtros. Bom sinal!</p>
+              ) : null}
+            </div>
+          </>
+        )}
+        <footer>
+          <button type="button" className="primary" onClick={close}>
+            Fechar
+          </button>
+        </footer>
       </div>
     </div>
   );
@@ -16230,6 +17054,11 @@ function Form({
             existingSale?.items[i]?.bottleNumber ??
             product?.bottleNumber ??
             1,
+          // Mantém o preço combinado (pedidos do CRM) ao editar o mesmo item.
+          unitPrice:
+            existingSale?.items[i]?.productId === product?.id
+              ? existingSale?.items[i]?.unitPrice
+              : undefined,
         };
       });
       const installments =
@@ -16252,6 +17081,9 @@ function Form({
         paid: Number(f.paid),
         payment: pay,
         paymentNote: pay === "Outro" ? String(f.other) : undefined,
+        discountReason: isMarketplace
+          ? existingSale?.discountReason
+          : String(f.discountReason || "").trim().slice(0, 200) || undefined,
         dueDate: installments[0]?.date,
         installment: installments[0]?.amount,
         installments,
@@ -16621,6 +17453,16 @@ function Form({
                 scheduleSaleAmount("paid", Number(e.target.value))
               }
             />
+            {!isMarketplace ? (
+              <Field
+                n="discountReason"
+                l="Motivo do desconto (opcional)"
+                p="Ex.: cliente recorrente, kit, queima de estoque"
+                v={existingSale?.discountReason}
+                required={false}
+                maxLength={200}
+              />
+            ) : null}
             {isMarketplace ? (
               <div className="fixedPayment">
                 <span>Forma de pagamento</span>
