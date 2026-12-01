@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type InputHTMLAttributes } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { readState, newIdentities, StateConflict } from "./crm/state-persistence";
 import { FabioStateWriter } from "./crm/fabio-persistence";
 import { LocalRecovery, optionalLocalGet, optionalLocalSet, optionalLocalRemove } from "./crm/local-recovery";
 import { CRMFeedPanel } from "./crm/CRMFeedPanel";
+import {
+  listOrderRequests,
+  orderErrorMessage,
+  rejectOrderRequest,
+  timeLeft,
+  type CrmOrderRequest,
+  type CrmOrdersSnapshot,
+} from "./crm/order-requests";
 import { SortableHeader, compareValues, useTableSort } from "./ui/SortableHeader";
 import { askConfirm, showAlert } from "./ui/dialogs";
 import { RowMenu } from "./ui/RowMenu";
@@ -15,6 +23,7 @@ import {
   ShoppingBag,
   UserRound,
   ClipboardCheck,
+  Inbox,
   Box,
   ShoppingCart,
   Users,
@@ -158,6 +167,8 @@ type L = {
   isApc?: boolean;
   unitCost?: number;
   bottleNumber?: number;
+  /** Preço unitário combinado (pedidos vindos do CRM). */
+  unitPrice?: number;
 };
 type Installment = { date: string; amount: number; paid?: boolean };
 type V = SourceIdentity & {
@@ -208,6 +219,10 @@ type V = SourceIdentity & {
   historical?: boolean;
   description?: string;
   sellerId?: number;
+  /** Desconto concedido na venda (ex.: pedido aprovado do CRM). */
+  discount?: { percent: number; reason?: string };
+  /** Identificador do pedido no CRM que originou esta venda. */
+  crmRequestId?: string;
 };
 type B = {
   id: number;
@@ -289,6 +304,7 @@ type Modal = { type: string; id?: number } | null;
 const DEFAULT_MENU_ORDER = [
   "dashboard",
   "sales",
+  "crm-orders",
   "prepare",
   "shipping",
   "purchases",
@@ -484,6 +500,13 @@ function readLocalUiSettings(): LocalUiSettings {
     ];
     // Usuários que já tinham uma ordem salva recebem o novo menu exatamente
     // abaixo de Financeiro. Depois disso, qualquer reordenação manual é respeitada.
+    // O menu de pedidos do CRM entra logo abaixo de Vendas para quem já tinha ordem salva.
+    if (!storedOrder.includes("crm-orders")) {
+      const currentIndex = menuOrder.indexOf("crm-orders");
+      if (currentIndex >= 0) menuOrder.splice(currentIndex, 1);
+      const salesIndex = menuOrder.indexOf("sales");
+      menuOrder.splice(salesIndex >= 0 ? salesIndex + 1 : 0, 0, "crm-orders");
+    }
     if (!storedOrder.includes("achievements")) {
       const currentIndex = menuOrder.indexOf("achievements");
       if (currentIndex >= 0) menuOrder.splice(currentIndex, 1);
@@ -1270,6 +1293,7 @@ const SIDEBAR_LOGO = `${import.meta.env.BASE_URL}daf-logo.webp`;
 const nav = [
   ["dashboard", "Visão geral", LayoutDashboard],
   ["sales", "Vendas", ShoppingBag],
+  ["crm-orders", "Pedidos para aprovar", Inbox],
   ["prepare", "Pedidos para preparar", ClipboardCheck],
   ["shipping", "Envios", Truck],
   ["purchases", "Compras", ShoppingCart],
@@ -1326,8 +1350,12 @@ function System({ session }: { session: Session }) {
   function blockEditing(message: string) {
     blocked.current = true; setEditingBlocked(true); setSaveNotice(message);
   }
+  // Durante a aprovação de um pedido do CRM nenhuma edição local é aceita: a venda
+  // aprovada é gravada sobre a revisão atual e uma edição paralela a apagaria.
+  const crmApproving = useRef(false);
   function setData(update: D | ((current: D) => D)) {
     if (blocked.current || !ready || !recovery.current || !writer.current) return;
+    if (crmApproving.current) return;
     const next = newIdentities(typeof update === "function" ? update(dataRef.current) : update, dataRef.current);
     dataRef.current = next;
     saveVersion.current++;
@@ -1496,6 +1524,86 @@ function System({ session }: { session: Session }) {
     setToast(message);
     window.setTimeout(() => setToast(""), 2600);
   }
+  // Pedidos do CRM: undefined = carregando; null = migração ainda não aplicada no banco.
+  const [crmOrders, setCrmOrders] = useState<CrmOrdersSnapshot | null | undefined>(undefined);
+  const crmOrdersMissing = useRef(false);
+  async function refreshCrmOrders() {
+    try {
+      const result = await listOrderRequests(supabase);
+      crmOrdersMissing.current = result === null;
+      if (mounted.current) setCrmOrders(result);
+    } catch {
+      /* Mantém a última lista; a próxima consulta tenta de novo. */
+    }
+  }
+  useEffect(() => {
+    if (!ready) return;
+    void refreshCrmOrders();
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      ticks++;
+      // Sem a função no banco, consulta só a cada 5 minutos.
+      if (crmOrdersMissing.current && ticks % 15) return;
+      void refreshCrmOrders();
+    }, 20000);
+    const onFocus = () => void refreshCrmOrders();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [ready]);
+  async function approveCrmOrder(order: CrmOrderRequest, edits: CrmApprovalEdits) {
+    const current = writer.current;
+    if (!current || blocked.current) throw Error("EDITING_BLOCKED");
+    if (current.pending || JSON.stringify(dataRef.current) !== lastSynced.current)
+      throw Error("UNSAVED_CHANGES");
+    const base = dataRef.current;
+    const { next, saleExternalId } = buildSaleFromCrmOrder(base, order, edits);
+    crmApproving.current = true;
+    saveVersion.current++;
+    setSync("loading");
+    try {
+      const { saved, publication } = await current.approveOrder(
+        newIdentities(next, base),
+        order.id,
+        saleExternalId,
+      );
+      const normalized = normalizeData(saved.data);
+      lastSynced.current = JSON.stringify(normalized);
+      dataRef.current = normalized;
+      if (mounted.current) {
+        setDataState(normalized);
+        setSync("saved");
+        setSaveNotice("");
+      }
+      try { recovery.current?.clear(); } catch { /* A venda já está confirmada no banco. */ }
+      void publication?.then((result) => {
+        if (!mounted.current || result.status === "published") return;
+        notify("Venda aprovada, mas o catálogo público será atualizado na próxima gravação.");
+      });
+    } catch (error) {
+      if (mounted.current) {
+        if (error instanceof StateConflict) {
+          blockEditing("Outra sessão alterou os dados. O pedido não foi aprovado. Carregue a revisão atual e tente de novo.");
+          setSync("error");
+        } else {
+          setSync(blocked.current ? "error" : "saved");
+        }
+      }
+      throw error;
+    } finally {
+      crmApproving.current = false;
+      void refreshCrmOrders();
+    }
+  }
+  async function rejectCrmOrder(order: CrmOrderRequest, reason: string) {
+    try {
+      await rejectOrderRequest(supabase, order.id, reason);
+    } finally {
+      void refreshCrmOrders();
+    }
+  }
   useEffect(() => {
     let active = true;
     mounted.current = true;
@@ -1605,7 +1713,11 @@ function System({ session }: { session: Session }) {
         ),
     [data.sales],
   );
+  const crmPendingCount = (crmOrders?.requests || []).filter(
+    (order) => order.status === "pending" && new Date(order.expiresAt).getTime() > Date.now(),
+  ).length;
   const navAlerts: Record<string, number> = {
+    "crm-orders": crmPendingCount,
     receivables: data.sales.filter(
       (s) =>
         s.status !== "cancelled" &&
@@ -1741,6 +1853,7 @@ const action =
       </div>
     );
   return (
+    <CrmReservedContext.Provider value={crmOrders?.reserved || EMPTY_RESERVED}>
     <div className="shell">
       {mobileNavOpen ? (
         <button
@@ -2037,6 +2150,17 @@ const action =
             <h1>{pageTitle}</h1>
           </div>
           <div className="headerActions">
+            {crmPendingCount > 0 && page !== "crm-orders" ? (
+              <button
+                className="secondary crmOrdersHeaderAlert"
+                onClick={() => setPage("crm-orders")}
+              >
+                <Inbox />
+                {crmPendingCount === 1
+                  ? "1 pedido do CRM para aprovar"
+                  : `${crmPendingCount} pedidos do CRM para aprovar`}
+              </button>
+            ) : null}
             {page === "finance" ? (
               <button
                 className="secondary revenueHistoryButton"
@@ -2143,7 +2267,16 @@ const action =
         <section className={"content contentPage-" + page}>
           {saveNotice && <div className="card" role="alert"><p>{saveNotice}</p><button onClick={exportDraft}>Exportar rascunho</button><button onClick={loadCurrent}>Carregar estado salvo</button></div>}
           <div inert={editingBlocked} style={{display:"contents"}}>
-          {page === "crm" ? (
+          {page === "crm-orders" ? (
+            <CrmOrdersPage
+              d={data}
+              orders={crmOrders}
+              refresh={refreshCrmOrders}
+              approve={approveCrmOrder}
+              reject={rejectCrmOrder}
+              notify={notify}
+            />
+          ) : page === "crm" ? (
             <CRMFeedPanel userId={session.user.id} synced={ready && sync === "saved" && !blocked.current} />
           ) : page === "dashboard" ? (
             <Dash d={data} set={setData} />
@@ -2287,6 +2420,7 @@ const action =
         </div>
       ) : null}
     </div>
+    </CrmReservedContext.Provider>
   );
 }
 
@@ -8465,6 +8599,7 @@ function StockReport({
                     {product.stock.toLocaleString("pt-BR", {
                       maximumFractionDigits: 2,
                     })} ml
+                    <CrmReservedNote product={product} />
                   </td>
                   <td>
                     <b className={product.apc > 0 ? "reportApcYes" : "reportApcNo"}>
@@ -9583,6 +9718,7 @@ function Stock({
                     <td>{brl(p.cost)}</td>
                     <td>
                       <strong>{formatMl(Math.max(0, p.stock))}</strong>
+                      <CrmReservedNote product={p} />
                     </td>
                     <td>Frasco nº {p.bottleNumber || 1}</td>
                     <td>
@@ -13608,6 +13744,7 @@ function Form({
   set: any;
   close: () => void;
 }) {
+  const crmReserved = useContext(CrmReservedContext);
   const type = modal!.type,
     existingSale = d.sales.find((s) => s.id === modal!.id),
     existingClient = d.clients.find((c) => c.id === modal!.id),
@@ -13964,8 +14101,14 @@ function Form({
 
       const formatStockMl = (value: number) =>
         value.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+      const reservedMl = product.externalId
+        ? Math.max(0, Number(crmReserved[product.externalId]) || 0)
+        : 0;
       const message =
-        `Você está tentando lançar ${formatStockMl(total)} ml, mas há apenas ${formatStockMl(availableMl)} ml disponíveis em estoque.`;
+        `Você está tentando lançar ${formatStockMl(total)} ml, mas há apenas ${formatStockMl(availableMl)} ml disponíveis em estoque.` +
+        (reservedMl > 0
+          ? ` Desses, ${formatStockMl(reservedMl)} ml estão reservados para pedidos do CRM.`
+          : "");
       lineIndexes.forEach((lineIndex) => {
         warnings[lineIndex] = message;
       });
@@ -16640,6 +16783,7 @@ function ProductSearch({
                   })}{" "}
                   ml disponíveis · Frasco nº {product.bottleNumber || 1}
                 </small>
+                <CrmReservedNote product={product} />
               </span>
               <em className={product.apc ? "available" : "unavailable"}>
                 APC {product.apc ? "disponível" : "indisponível"}
@@ -17041,3 +17185,879 @@ const apcCount = completedSales.reduce(
   );
 }
 
+
+// ─── Pedidos do CRM (aprovação no Dashboard) ─────────────────────────────────
+
+const EMPTY_RESERVED: Record<string, number> = {};
+/** ml reservados por pedidos pendentes do CRM, por externalId do produto. */
+const CrmReservedContext = createContext<Record<string, number>>(EMPTY_RESERVED);
+const formatPlainMl = (value: number) =>
+  value.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+
+function useCrmReservedMl(product?: P) {
+  const reserved = useContext(CrmReservedContext);
+  if (!product?.externalId) return 0;
+  return Math.max(0, Number(reserved[product.externalId]) || 0);
+}
+
+/** Aviso exibido onde os ml disponíveis aparecem. */
+function CrmReservedNote({ product }: { product: P }) {
+  const ml = useCrmReservedMl(product);
+  if (ml <= 0) return null;
+  return (
+    <small className="crmReservedNote">
+      {formatPlainMl(ml)} ml reservado{ml === 1 ? "" : "s"} para pedidos do CRM ·{" "}
+      {formatPlainMl(Math.max(0, product.stock - ml))} ml livres
+    </small>
+  );
+}
+
+const CRM_SHIPPING_METHODS: NonNullable<V["shippingMethod"]>[] = [
+  "Correios",
+  "Correios Sedex",
+  "Correios PAC",
+  "Correios Mini",
+  "Loggi",
+  "Jadlog",
+  "Uber/Pessoalmente",
+];
+const CRM_PAYMENTS = ["Pix", "Cartão de Crédito", "Dinheiro", "À prazo", "Outro"];
+
+function crmShippingMethod(text?: string): V["shippingMethod"] | "" {
+  const value = String(text || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+  if (!value) return "";
+  const exact = CRM_SHIPPING_METHODS.find((method) => method.toLowerCase() === value);
+  if (exact) return exact;
+  if (value.includes("sedex")) return "Correios Sedex";
+  if (/\bpac\b/.test(value)) return "Correios PAC";
+  if (value.includes("mini")) return "Correios Mini";
+  if (value.includes("loggi")) return "Loggi";
+  if (value.includes("jadlog")) return "Jadlog";
+  if (value.includes("uber") || value.includes("pessoal") || value.includes("retir") || value.includes("maos"))
+    return "Uber/Pessoalmente";
+  if (value.includes("correio")) return "Correios";
+  return "";
+}
+
+function crmPayment(text?: string | null) {
+  const value = String(text || "").trim();
+  if (!value) return { payment: "", note: "" };
+  const known = CRM_PAYMENTS.find((item) => item.toLowerCase() === value.toLowerCase());
+  if (known) return { payment: known, note: "" };
+  const lower = value.toLowerCase();
+  if (lower.includes("pix")) return { payment: "Pix", note: "" };
+  if (lower.includes("cart")) return { payment: "Cartão de Crédito", note: "" };
+  if (lower.includes("dinheiro")) return { payment: "Dinheiro", note: "" };
+  if (lower.includes("prazo")) return { payment: "À prazo", note: "" };
+  return { payment: "Outro", note: value };
+}
+
+/** Preço cadastrado no Dashboard para o item, no frasco atual do perfume. */
+function dashboardPriceFor(product: P | undefined, item: { ml: number; isApc?: boolean }) {
+  if (!product) return undefined;
+  const prices = product.bottlePrices?.[String(product.bottleNumber || 1)];
+  if (!prices) return undefined;
+  const value = item.isApc ? prices.apc : prices.decants?.[String(item.ml)];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+type CrmApprovalEdits = {
+  sellerId: number;
+  payment: string;
+  paymentNote?: string;
+  paid: number;
+  dueDate?: string;
+  total: number;
+  shippingMethod: NonNullable<V["shippingMethod"]>;
+  shippingPaidBy: "client" | "daf";
+  shippingCost: number;
+  client?: {
+    name: string;
+    phone: string;
+    cpf: string;
+    cep: string;
+    address: string;
+    number: string;
+    complement: string;
+    district: string;
+    city: string;
+    state: string;
+    leadSource: string;
+  };
+};
+
+/**
+ * Monta o estado com a venda aprovada, pelo mesmo caminho de uma venda direta
+ * lançada no formulário: cliente (criado na aprovação quando é novo), baixa de
+ * estoque e de APC, insumos, vendedor e herança do preparo pendente do cliente.
+ */
+function buildSaleFromCrmOrder(x: D, order: CrmOrderRequest, edits: CrmApprovalEdits) {
+  const date = today();
+  const items: L[] = order.items.map((item) => {
+    const product = x.products.find((p) => p.externalId === item.productExternalId);
+    if (!product) throw Error("UNKNOWN_PRODUCT");
+    return {
+      productId: product.id,
+      ml: Number(item.ml) || 0,
+      isApc: Boolean(item.isApc),
+      unitCost: product.cost ?? 0,
+      bottleNumber: product.bottleNumber ?? 1,
+      unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+    };
+  });
+
+  let clients = x.clients;
+  let clientId = 0;
+  if (order.client?.externalId) {
+    const existing = x.clients.find((client) => client.externalId === order.client.externalId);
+    if (!existing) throw Error("UNKNOWN_CLIENT");
+    clientId = existing.id;
+  } else {
+    const data = edits.client;
+    if (!data || !data.name.trim()) throw Error("INVALID_REQUEST");
+    clientId = Math.max(Date.now(), ...x.clients.map((client) => client.id + 1));
+    const leadSource = MANUAL_LEAD_SOURCES.includes(data.leadSource as LeadSource)
+      ? (data.leadSource as LeadSource)
+      : undefined;
+    clients = [
+      ...clients,
+      {
+        id: clientId,
+        name: data.name.trim(),
+        phone: formatClientPhone(data.phone),
+        cpf: formatCpf(data.cpf),
+        cep: data.cep.trim(),
+        number: data.number.trim(),
+        complement: data.complement.trim(),
+        district: data.district.trim(),
+        city: data.city.trim(),
+        state: data.state.trim().toUpperCase(),
+        leadSource,
+        date,
+        addresses: data.address.trim()
+          ? [
+              {
+                label: "Principal",
+                value: data.address.trim(),
+                complement: data.complement.trim(),
+                district: data.district.trim(),
+                city: data.city.trim(),
+                state: data.state.trim().toUpperCase(),
+              },
+            ]
+          : [],
+      },
+    ];
+  }
+
+  const pendingPreparationSale = x.sales.find(
+    (sale) =>
+      sale.status !== "cancelled" &&
+      !sale.prepared &&
+      !isHistoricalSale(sale) &&
+      !isMarketplaceSale(sale) &&
+      sale.clientId === clientId,
+  );
+  const inheritedPreparationStatus = pendingPreparationSale
+    ? getPreparationStatus(pendingPreparationSale)
+    : undefined;
+  const saleExternalId = crypto.randomUUID();
+  const remaining = Math.max(0, edits.total - edits.paid);
+  const installments =
+    edits.payment === "À prazo" && edits.dueDate && remaining > 0
+      ? [{ date: edits.dueDate, amount: remaining }]
+      : [];
+  const discountPercent = Math.max(0, Math.min(100, Number(order.discount?.percent) || 0));
+  const sale: V = {
+    id: x.sales.reduce((max, current) => Math.max(max, current.id), 0) + 1,
+    externalId: saleExternalId,
+    date,
+    clientId,
+    items,
+    total: edits.total,
+    paid: edits.paid,
+    payment: edits.payment,
+    paymentNote: edits.payment === "Outro" ? edits.paymentNote || "" : undefined,
+    dueDate: installments[0]?.date,
+    installment: installments[0]?.amount,
+    installments,
+    prepared: false,
+    sent: false,
+    preparationStatus: inheritedPreparationStatus,
+    accumulatingDecants: inheritedPreparationStatus === "accumulating",
+    status: "active",
+    sellerId: edits.sellerId,
+    expenses: 0,
+    channel: "direct",
+    marketplaceFee: 0,
+    shippingCost: edits.shippingPaidBy === "daf" ? edits.shippingCost : 0,
+    shippingPaidBy: edits.shippingPaidBy,
+    shippingMethod: edits.shippingMethod,
+    discount: discountPercent
+      ? { percent: discountPercent, reason: order.discount?.reason || undefined }
+      : undefined,
+    crmRequestId: order.crmRequestId,
+  };
+  const products = x.products.map((p) => {
+    const soldMl = items
+      .filter((item) => item.productId === p.id)
+      .reduce((sum, item) => sum + item.ml, 0);
+    const soldApc = items.some((item) => item.productId === p.id && item.isApc) ? 1 : 0;
+    if (!soldMl && !soldApc) return p;
+    return {
+      ...p,
+      stock: Math.max(0, p.stock - soldMl),
+      apc: Math.max(0, Math.min(1, p.apc - soldApc)),
+    };
+  });
+  const next: D = {
+    ...x,
+    clients,
+    sales: [sale, ...x.sales],
+    products,
+    supplies: moveSupplyStock(x.supplies, sale, -1),
+  };
+  return { next, saleExternalId, saleId: sale.id };
+}
+
+const CRM_STATUS_LABEL: Record<string, string> = {
+  pending: "Pendente",
+  approved: "Aprovado",
+  rejected: "Recusado",
+  cancelled: "Cancelado pelo CRM",
+  expired: "Vencido",
+};
+
+function crmEffectiveStatus(order: CrmOrderRequest, now = Date.now()) {
+  return order.status === "pending" && new Date(order.expiresAt).getTime() <= now
+    ? "expired"
+    : order.status;
+}
+
+function crmOrderClientName(order: CrmOrderRequest, d: D) {
+  if (order.client?.externalId) {
+    return (
+      d.clients.find((client) => client.externalId === order.client.externalId)?.name ||
+      "Cliente não encontrado"
+    );
+  }
+  return order.client?.name || "Cliente novo";
+}
+
+function crmItemLabel(item: CrmOrderRequest["items"][number], d: D) {
+  const product = d.products.find((p) => p.externalId === item.productExternalId);
+  const name = product ? `${product.brand} ${product.name}` : "Perfume não encontrado";
+  return item.isApc ? `${name} · APC ${formatPlainMl(item.ml)} ml` : `${name} · ${formatPlainMl(item.ml)} ml`;
+}
+
+const dateTimeBR = (value?: string | null) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString("pt-BR", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+};
+
+function CrmOrdersPage({
+  d,
+  orders,
+  refresh,
+  approve,
+  reject,
+  notify,
+}: {
+  d: D;
+  orders: CrmOrdersSnapshot | null | undefined;
+  refresh: () => Promise<void>;
+  approve: (order: CrmOrderRequest, edits: CrmApprovalEdits) => Promise<void>;
+  reject: (order: CrmOrderRequest, reason: string) => Promise<void>;
+  notify: (message: string) => void;
+}) {
+  const [tab, setTab] = useState<"pending" | "decided">("pending");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const now = Date.now();
+  const all = orders?.requests || [];
+  const pending = all.filter((order) => crmEffectiveStatus(order, now) === "pending");
+  const decided = all.filter((order) => crmEffectiveStatus(order, now) !== "pending");
+  const list = tab === "pending" ? pending : decided;
+  const open = openId ? all.find((order) => order.id === openId) : undefined;
+
+  if (orders === undefined) {
+    return <p className="empty">Carregando pedidos do CRM…</p>;
+  }
+  if (orders === null) {
+    return (
+      <section className="card crmOrdersMissing">
+        <h2>Pedidos do CRM</h2>
+        <p>
+          A função de pedidos ainda não está instalada no banco. Depois que a migração for
+          aplicada, os pedidos enviados pelo CRM aparecem aqui para aprovar ou recusar.
+        </p>
+      </section>
+    );
+  }
+  return (
+    <div className="crmOrdersPage">
+      <div className="crmOrdersHead">
+        <p>
+          Pedidos enviados pelo CRM. O estoque fica reservado até você aprovar ou recusar, ou até a
+          reserva vencer (72 horas).
+        </p>
+        <button
+          className="secondary"
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            await refresh();
+            setRefreshing(false);
+          }}
+        >
+          {refreshing ? "Atualizando…" : "Atualizar"}
+        </button>
+      </div>
+      <div className="segmented">
+        <button className={tab === "pending" ? "active" : ""} onClick={() => setTab("pending")}>
+          Para aprovar{pending.length ? ` (${pending.length})` : ""}
+        </button>
+        <button className={tab === "decided" ? "active" : ""} onClick={() => setTab("decided")}>
+          Decididos
+        </button>
+      </div>
+      {!list.length ? (
+        <p className="empty">
+          {tab === "pending" ? "Nenhum pedido do CRM aguardando aprovação." : "Nenhum pedido decidido nos últimos 60 dias."}
+        </p>
+      ) : (
+        <div className="crmOrdersList">
+          {list.map((order) => {
+            const status = crmEffectiveStatus(order, now);
+            const isNewClient = !order.client?.externalId;
+            return (
+              <button
+                type="button"
+                key={order.id}
+                className={"crmOrderCard status-" + status}
+                onClick={() => setOpenId(order.id)}
+              >
+                <div className="crmOrderCardTop">
+                  <span>
+                    <b>{crmOrderClientName(order, d)}</b>
+                    {isNewClient ? <em className="crmBadge new">Cliente novo</em> : null}
+                  </span>
+                  <strong>{brl(Number(order.total) || 0)}</strong>
+                </div>
+                <ul>
+                  {order.items.map((item, index) => (
+                    <li key={index}>{crmItemLabel(item, d)}</li>
+                  ))}
+                </ul>
+                <div className="crmOrderCardMeta">
+                  <span>Enviado em {dateTimeBR(order.createdAt)}</span>
+                  <span>Envio: {order.shipping?.method || "não informado"}</span>
+                  {Number(order.discount?.percent) > 0 ? (
+                    <span>Desconto: {formatPlainMl(Number(order.discount.percent))}%</span>
+                  ) : null}
+                  {status === "pending" ? (
+                    <span className="crmTimeLeft">Vence em {timeLeft(order.expiresAt, now)}</span>
+                  ) : (
+                    <span className={"crmBadge " + status}>
+                      {CRM_STATUS_LABEL[status] || status}
+                      {order.decidedAt ? ` · ${dateTimeBR(order.decidedAt)}` : ""}
+                    </span>
+                  )}
+                </div>
+                {status === "rejected" && order.rejectReason ? (
+                  <small className="crmRejectReason">Motivo: {order.rejectReason}</small>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {open ? (
+        <CrmOrderDialog
+          key={open.id}
+          d={d}
+          order={open}
+          close={() => setOpenId(null)}
+          approve={async (edits) => {
+            await approve(open, edits);
+            notify("Pedido aprovado. A venda foi lançada em Pedidos para preparar.");
+            setOpenId(null);
+          }}
+          reject={async (reason) => {
+            await reject(open, reason);
+            notify("Pedido recusado. A reserva voltou para o estoque.");
+            setOpenId(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function CrmOrderDialog({
+  d,
+  order,
+  close,
+  approve,
+  reject,
+}: {
+  d: D;
+  order: CrmOrderRequest;
+  close: () => void;
+  approve: (edits: CrmApprovalEdits) => Promise<void>;
+  reject: (reason: string) => Promise<void>;
+}) {
+  const status = crmEffectiveStatus(order);
+  const pending = status === "pending";
+  const isNewClient = !order.client?.externalId;
+  const existingClient = isNewClient
+    ? undefined
+    : d.clients.find((client) => client.externalId === order.client.externalId);
+  const sellers = (d.teamMembers || []).filter((member) => member.active !== false);
+  const initialPayment = crmPayment(order.payment);
+  const initialShipping = crmShippingMethod(order.shipping?.method);
+  const [sellerId, setSellerId] = useState(sellers.length === 1 ? String(sellers[0].id) : "");
+  const [payment, setPayment] = useState(initialPayment.payment);
+  const [paymentNote, setPaymentNote] = useState(initialPayment.note);
+  const [paid, setPaid] = useState("0");
+  const [dueDate, setDueDate] = useState("");
+  const [total, setTotal] = useState(String(Number(order.total) || 0));
+  const [shippingMethod, setShippingMethod] = useState<string>(initialShipping || "");
+  const [shippingPaidBy, setShippingPaidBy] = useState<"client" | "daf">(
+    order.shipping?.paidBy === "daf" ? "daf" : "client",
+  );
+  const [shippingCost, setShippingCost] = useState(String(Number(order.shipping?.cost) || 0));
+  const [client, setClient] = useState({
+    name: order.client?.name || "",
+    phone: order.client?.phone || "",
+    cpf: order.client?.cpf || "",
+    cep: order.client?.cep || "",
+    address: order.client?.address || order.shipping?.address || "",
+    number: order.client?.number || "",
+    complement: order.client?.complement || "",
+    district: order.client?.district || "",
+    city: order.client?.city || "",
+    state: order.client?.state || "",
+    leadSource: MANUAL_LEAD_SOURCES.includes(order.client?.leadSource as LeadSource)
+      ? String(order.client?.leadSource)
+      : "",
+  });
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // Itens com o estoque e o preço de hoje no Dashboard.
+  const requestedByProduct = new Map<string, number>();
+  order.items.forEach((item) =>
+    requestedByProduct.set(
+      item.productExternalId,
+      (requestedByProduct.get(item.productExternalId) || 0) + (Number(item.ml) || 0),
+    ),
+  );
+  const rows = order.items.map((item) => {
+    const product = d.products.find((p) => p.externalId === item.productExternalId);
+    const dashboardPrice = dashboardPriceFor(product, item);
+    const requested = requestedByProduct.get(item.productExternalId) || 0;
+    const stockShort = !product || product.stock + 0.0001 < requested;
+    const apcShort = Boolean(item.isApc) && (!product || product.apc < 1);
+    const priceDiffers =
+      dashboardPrice !== undefined && Math.abs(dashboardPrice - (Number(item.unitPrice) || 0)) > 0.009;
+    return { item, product, dashboardPrice, stockShort, apcShort, priceDiffers };
+  });
+  const missingProduct = rows.some((row) => !row.product);
+  const stockChanged = rows.some((row) => row.stockShort || row.apcShort);
+  const priceChanged = rows.some((row) => row.priceDiffers);
+  const subtotal = order.items.reduce((sum, item) => sum + (Number(item.unitPrice) || 0), 0);
+  const discountPercent = Number(order.discount?.percent) || 0;
+
+  async function submitApproval(event: { preventDefault: () => void }) {
+    event.preventDefault();
+    if (busy || !pending) return;
+    setError("");
+    const totalValue = parseDecimal(total);
+    const paidValue = parseDecimal(paid);
+    if (!sellerId) return setError("Selecione o vendedor.");
+    if (!payment) return setError("Selecione a forma de pagamento.");
+    if (payment === "Outro" && !paymentNote.trim()) return setError("Descreva a forma de pagamento.");
+    if (!shippingMethod) return setError("Selecione a forma de entrega.");
+    if (isNewClient && !client.name.trim()) return setError("Informe o nome do cliente.");
+    if (!(totalValue >= 0) || paidValue < 0 || paidValue > totalValue + 0.009)
+      return setError("Confira o total e o valor pago.");
+    if (payment === "À prazo" && paidValue < totalValue && !dueDate)
+      return setError("Informe o vencimento do valor a prazo.");
+    if (missingProduct) return setError("Há um perfume do pedido que não existe mais no estoque. Recuse o pedido.");
+    if (
+      stockChanged &&
+      !(await askConfirm(
+        "O estoque de algum item mudou desde o envio e não cobre mais o pedido. Aprovar mesmo assim? O estoque ficará zerado nesses itens.",
+      ))
+    )
+      return;
+    setBusy(true);
+    try {
+      await approve({
+        sellerId: Number(sellerId),
+        payment,
+        paymentNote: payment === "Outro" ? paymentNote.trim() : undefined,
+        paid: paidValue,
+        dueDate: payment === "À prazo" ? dueDate : undefined,
+        total: totalValue,
+        shippingMethod: shippingMethod as NonNullable<V["shippingMethod"]>,
+        shippingPaidBy,
+        shippingCost: shippingPaidBy === "daf" ? parseDecimal(shippingCost) : 0,
+        client: isNewClient ? client : undefined,
+      });
+    } catch (failure) {
+      setError(orderErrorMessage(failure));
+      setBusy(false);
+    }
+  }
+
+  async function submitRejection() {
+    if (busy) return;
+    const text = reason.trim();
+    if (!text) return setError("Escreva um motivo curto para a recusa.");
+    setBusy(true);
+    setError("");
+    try {
+      await reject(text);
+    } catch (failure) {
+      setError(orderErrorMessage(failure));
+      setBusy(false);
+    }
+  }
+
+  const field = (key: keyof typeof client, label: string, props: InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <label>
+      <span>{label}</span>
+      <input
+        value={client[key]}
+        onChange={(event) => setClient((current) => ({ ...current, [key]: event.target.value }))}
+        disabled={!pending || busy}
+        {...props}
+      />
+    </label>
+  );
+
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) close();
+      }}
+    >
+      <form className="crmOrderDialog" onSubmit={submitApproval} aria-busy={busy}>
+        <header>
+          <div>
+            <small>PEDIDO DO CRM · {order.crmRequestId}</small>
+            <h2>{crmOrderClientName(order, d)}</h2>
+            <p>
+              Enviado em {dateTimeBR(order.createdAt)} ·{" "}
+              {pending ? `Reserva vence em ${timeLeft(order.expiresAt)}` : CRM_STATUS_LABEL[status]}
+            </p>
+          </div>
+          <button type="button" onClick={close} aria-label="Fechar" disabled={busy}>
+            <X />
+          </button>
+        </header>
+
+        {pending && (isNewClient || stockChanged || priceChanged || missingProduct) ? (
+          <div className="crmOrderWarnings">
+            {isNewClient ? (
+              <p className="crmWarn new">
+                <b>Cliente novo.</b> Ele será cadastrado quando você aprovar. Confira os dados e
+                complete o CPF se precisar.
+              </p>
+            ) : null}
+            {missingProduct ? (
+              <p className="crmWarn danger">
+                <b>Perfume não encontrado.</b> Um item do pedido não existe mais no estoque.
+              </p>
+            ) : null}
+            {stockChanged ? (
+              <p className="crmWarn danger">
+                <b>O estoque mudou desde o envio.</b> Os itens marcados não têm mais o volume (ou o
+                APC) pedido.
+              </p>
+            ) : null}
+            {priceChanged ? (
+              <p className="crmWarn">
+                <b>Preço diferente do Dashboard.</b> Os itens marcados foram enviados com um preço
+                diferente do cadastrado para o frasco atual.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="crmOrderItems">
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Preço do CRM</th>
+                <th>Preço no Dashboard</th>
+                <th>Estoque hoje</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ item, product, dashboardPrice, stockShort, apcShort, priceDiffers }, index) => (
+                <tr key={index}>
+                  <td>{crmItemLabel(item, d)}</td>
+                  <td className={priceDiffers ? "crmCellWarn" : ""}>{brl(Number(item.unitPrice) || 0)}</td>
+                  <td>{dashboardPrice === undefined ? "Sem preço cadastrado" : brl(dashboardPrice)}</td>
+                  <td className={stockShort || apcShort ? "crmCellDanger" : ""}>
+                    {product
+                      ? item.isApc
+                        ? product.apc > 0
+                          ? "APC disponível"
+                          : "APC indisponível"
+                        : `${formatPlainMl(Math.max(0, product.stock))} ml`
+                      : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <dl className="crmOrderTotals">
+            <div>
+              <dt>Soma dos itens</dt>
+              <dd>{brl(subtotal)}</dd>
+            </div>
+            {discountPercent > 0 ? (
+              <div>
+                <dt>Desconto</dt>
+                <dd>
+                  {formatPlainMl(discountPercent)}%{order.discount?.reason ? ` · ${order.discount.reason}` : ""}
+                </dd>
+              </div>
+            ) : null}
+            <div>
+              <dt>Frete</dt>
+              <dd>
+                {order.shipping?.method || "Não informado"}
+                {Number(order.shipping?.cost) > 0
+                  ? ` · ${brl(Number(order.shipping.cost))} (${order.shipping.paidBy === "daf" ? "DAF paga" : "cliente paga"})`
+                  : ""}
+              </dd>
+            </div>
+            <div>
+              <dt>Total enviado pelo CRM</dt>
+              <dd>
+                <b>{brl(Number(order.total) || 0)}</b>
+              </dd>
+            </div>
+            {order.payment ? (
+              <div>
+                <dt>Pagamento combinado</dt>
+                <dd>{order.payment}</dd>
+              </div>
+            ) : null}
+          </dl>
+          {order.notes ? <p className="crmOrderNotes">Observações: {order.notes}</p> : null}
+          {!pending && order.rejectReason ? (
+            <p className="crmOrderNotes">Motivo da recusa: {order.rejectReason}</p>
+          ) : null}
+        </div>
+
+        <section className="crmOrderSection">
+          <h3>Cliente</h3>
+          {isNewClient ? (
+            <>
+              {field("name", "Nome", { required: true, maxLength: 200 })}
+              <div className="row">
+                {field("phone", "Telefone")}
+                {field("cpf", "CPF", { inputMode: "numeric", autoComplete: "off" })}
+              </div>
+              <div className="row">
+                {field("cep", "CEP")}
+                {field("number", "Número")}
+              </div>
+              {field("address", "Endereço")}
+              <div className="row">
+                {field("complement", "Complemento")}
+                {field("district", "Bairro")}
+              </div>
+              <div className="row">
+                {field("city", "Cidade")}
+                {field("state", "UF", { maxLength: 2 })}
+              </div>
+              <label>
+                <span>Origem do lead</span>
+                <SysSelect
+                  value={client.leadSource}
+                  disabled={!pending || busy}
+                  onChange={(event) => setClient((current) => ({ ...current, leadSource: event.target.value }))}
+                >
+                  <option value="">Não informada</option>
+                  {MANUAL_LEAD_SOURCES.map((source) => (
+                    <option key={source} value={source}>
+                      {source}
+                    </option>
+                  ))}
+                </SysSelect>
+              </label>
+            </>
+          ) : (
+            <p>
+              {existingClient
+                ? `${existingClient.name}${existingClient.phone ? ` · ${existingClient.phone}` : ""}`
+                : "Cliente não encontrado no cadastro."}
+            </p>
+          )}
+        </section>
+
+        {pending ? (
+          <section className="crmOrderSection">
+            <h3>Venda</h3>
+            <div className="row">
+              <label>
+                <span>Vendedor</span>
+                <SysSelect value={sellerId} disabled={busy} onChange={(event) => setSellerId(event.target.value)} required>
+                  <option value="">Selecione...</option>
+                  {sellers.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
+                    </option>
+                  ))}
+                </SysSelect>
+              </label>
+              <label>
+                <span>Forma de pagamento</span>
+                <SysSelect value={payment} disabled={busy} onChange={(event) => setPayment(event.target.value)} required>
+                  <option value="">Selecione...</option>
+                  {CRM_PAYMENTS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </SysSelect>
+              </label>
+            </div>
+            {payment === "Outro" ? (
+              <label>
+                <span>Descrição do pagamento</span>
+                <input value={paymentNote} disabled={busy} maxLength={60} onChange={(event) => setPaymentNote(event.target.value)} />
+              </label>
+            ) : null}
+            <div className="row">
+              <label>
+                <span>Total da venda (R$)</span>
+                <input inputMode="decimal" value={total} disabled={busy} onChange={(event) => setTotal(event.target.value)} />
+              </label>
+              <label>
+                <span>Valor já recebido (R$)</span>
+                <input inputMode="decimal" value={paid} disabled={busy} onChange={(event) => setPaid(event.target.value)} />
+              </label>
+            </div>
+            {payment === "À prazo" ? (
+              <label>
+                <span>Vencimento do valor a receber</span>
+                <input type="date" value={dueDate} disabled={busy} onChange={(event) => setDueDate(event.target.value)} />
+              </label>
+            ) : null}
+            <small className="crmOrderHint">
+              A venda entra como “a receber” até o pagamento ser confirmado aqui no Dashboard.
+            </small>
+            <h3>Entrega</h3>
+            <div className="row">
+              <label>
+                <span>Forma de entrega</span>
+                <SysSelect
+                  value={shippingMethod}
+                  disabled={busy}
+                  onChange={(event) => setShippingMethod(event.target.value)}
+                  required
+                >
+                  <option value="">Selecione...</option>
+                  {CRM_SHIPPING_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {method}
+                    </option>
+                  ))}
+                </SysSelect>
+              </label>
+              <label>
+                <span>Frete pago pelo</span>
+                <SysSelect
+                  value={shippingPaidBy}
+                  disabled={busy}
+                  onChange={(event) => setShippingPaidBy(event.target.value === "daf" ? "daf" : "client")}
+                >
+                  <option value="client">Cliente</option>
+                  <option value="daf">DAF</option>
+                </SysSelect>
+              </label>
+            </div>
+            {shippingPaidBy === "daf" ? (
+              <label>
+                <span>Custo do frete para a DAF (R$)</span>
+                <input inputMode="decimal" value={shippingCost} disabled={busy} onChange={(event) => setShippingCost(event.target.value)} />
+              </label>
+            ) : null}
+            {order.shipping?.method && !initialShipping ? (
+              <small className="crmOrderHint">O CRM informou: “{order.shipping.method}”.</small>
+            ) : null}
+          </section>
+        ) : null}
+
+        {error ? (
+          <p className="crmOrderError" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        {pending && rejecting ? (
+          <div className="crmRejectBox">
+            <label>
+              <span>Motivo da recusa (curto, até 200 caracteres)</span>
+              <input
+                autoFocus
+                value={reason}
+                maxLength={200}
+                disabled={busy}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+            <div>
+              <button type="button" disabled={busy} onClick={() => setRejecting(false)}>
+                Voltar
+              </button>
+              <button type="button" className="danger" disabled={busy} onClick={submitRejection}>
+                {busy ? "Recusando…" : "Confirmar recusa"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <footer>
+          <button type="button" onClick={close} disabled={busy}>
+            Fechar
+          </button>
+          {pending && !rejecting ? (
+            <>
+              <button type="button" className="crmRejectButton" disabled={busy} onClick={() => setRejecting(true)}>
+                Recusar
+              </button>
+              <button type="submit" className="primary" disabled={busy}>
+                {busy ? "Aprovando…" : "Aprovar e lançar venda"}
+              </button>
+            </>
+          ) : null}
+        </footer>
+      </form>
+    </div>
+  );
+}
