@@ -16657,3 +16657,340 @@ select.sysInvalid {
     font-size: 12px;
   }
 }
+
+/* ─── Resumo financeiro: menu de informativos ───────────────────────────── */
+.financeInsightMenu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.financeInsightButton {
+  --tone: var(--gold);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    "icon text"
+    "icon preview";
+  align-items: start;
+  gap: 10px 16px;
+  min-height: 168px;
+  padding: 22px 52px 22px 22px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--tone) 14%, transparent) 0, transparent 46%),
+    var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  box-shadow: var(--soft-shadow);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.financeInsightButton:hover,
+.financeInsightButton:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--tone);
+  box-shadow: 0 14px 34px color-mix(in srgb, var(--tone) 16%, transparent);
+}
+.financeInsightButton.tone-blue { --tone: #5b8def; }
+.financeInsightButton.tone-green { --tone: var(--success); }
+.financeInsightButton.tone-violet { --tone: #9b7bf0; }
+.financeInsightIcon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
+  color: var(--tone);
+}
+.financeInsightIcon svg {
+  width: 26px;
+  height: 26px;
+}
+.financeInsightText {
+  grid-area: text;
+  display: grid;
+  gap: 4px;
+}
+.financeInsightText b {
+  font-size: 18px;
+}
+.financeInsightText small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.financeInsightPreview {
+  grid-area: preview;
+  display: grid;
+  gap: 2px;
+  align-self: end;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.financeInsightPreview strong {
+  font-size: 22px;
+  color: var(--tone);
+}
+.financeInsightPreview small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.financeInsightArrow {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  width: 22px;
+  height: 22px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+.financeInsightButton:hover .financeInsightArrow {
+  color: var(--tone);
+  transform: translate(3px, -50%);
+}
+.financeInsightView {
+  display: grid;
+  gap: 16px;
+}
+.financeInsightBack {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.financeInsightBack button {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+}
+.financeInsightBack button svg {
+  width: 18px;
+  height: 18px;
+}
+.financeInsightBack small {
+  color: var(--muted);
+}
+
+/* Patrimônio em estoque */
+.inventoryWorth {
+  display: grid;
+  gap: 16px;
+}
+.inventoryWorth h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.inventoryWorthCategories > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.inventoryWorthCategories span {
+  display: grid;
+  gap: 2px;
+  min-width: 150px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2, var(--panel));
+}
+.inventoryWorthCategories small,
+.inventoryWorthCategories em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+.inventoryWorthList {
+  display: grid;
+  gap: 4px;
+}
+.inventoryWorthList > button {
+  justify-self: start;
+  margin-top: 10px;
+}
+.inventoryWorthRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) 2fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.inventoryWorthRow > div:first-child {
+  display: grid;
+  gap: 2px;
+}
+.inventoryWorthRow small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.inventoryWorthBar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--panel-3, rgba(127, 127, 127, 0.15));
+  overflow: hidden;
+}
+.inventoryWorthBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #5b8def;
+}
+.inventoryWorthValue {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+/* Retorno por frasco */
+.bottlePayback {
+  display: grid;
+  gap: 16px;
+}
+.paybackSummary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.paybackSummary > div {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.paybackSummary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paybackSummary b {
+  font-size: 20px;
+}
+.paybackSummary .missing b {
+  color: var(--danger);
+}
+.paybackSummary .profit b {
+  color: var(--success);
+}
+.paybackControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.paybackControls .segmented {
+  margin: 0;
+}
+.paybackControls input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+.paybackOld {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.paybackOld input {
+  width: auto !important;
+}
+.paybackList {
+  display: grid;
+}
+.paybackRow {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.3fr);
+  align-items: center;
+  gap: 18px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.paybackHead {
+  display: grid;
+  gap: 3px;
+}
+.paybackHead small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.paybackProgress {
+  display: grid;
+  gap: 6px;
+}
+.paybackTrack {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  overflow: hidden;
+}
+.paybackTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--gold) 70%, transparent), var(--gold));
+  transition: width 0.4s ease;
+}
+.paybackMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.paybackMissing {
+  color: var(--danger);
+  font-weight: 800;
+  font-size: 13px;
+}
+.paybackProfit {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-weight: 800;
+}
+.paybackProfit svg {
+  width: 18px;
+  height: 18px;
+}
+.paybackNote {
+  display: block;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-width: 900px) {
+  .financeInsightMenu,
+  .paybackSummary {
+    grid-template-columns: 1fr 1fr;
+  }
+  .paybackRow,
+  .inventoryWorthRow {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .inventoryWorthValue {
+    justify-items: start;
+  }
+}
+@media (max-width: 600px) {
+  .financeInsightMenu,
+  .paybackSummary {
+    grid-template-columns: 1fr;
+  }
+}

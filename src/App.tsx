@@ -46,6 +46,7 @@ import {
   Printer,
   ChevronLeft,
   ChevronRight,
+  Target,
   ChevronDown,
   SlidersHorizontal,
   Sun,
@@ -12795,38 +12796,20 @@ function Finance({
       ? customEnd
       : customStart || defaultEnd;
   const metrics = rangeMetrics(d, rangeStart, rangeEnd);
-  const [previousStart, previousEnd] = customRange
-    ? previousEquivalentRange(rangeStart, rangeEnd)
-    : (() => {
-        const previousMonth = shiftMonthKey(month, -1);
-        return [
-          previousMonth + "-01",
-          previousMonth +
-            "-" +
-            String(Math.min(cutoff, monthDays(previousMonth))).padStart(2, "0"),
-        ] as const;
-      })();
-  const previous = rangeMetrics(d, previousStart, previousEnd);
-  const comparisonLabel = customRange
-    ? "vs. período anterior"
-    : "vs. " +
-      periodMonthLabel(shiftMonthKey(month, -1)).replace(/^./, (letter) =>
-        letter.toUpperCase(),
-      );
-  const purchases = d.purchases.filter((purchase) =>
-    dateInRange(purchase.date, rangeStart, rangeEnd),
-  );
-  const purchaseExpenses = purchases.reduce(
-    (sum, purchase) => sum + Math.max(0, Number(purchase.total || 0)),
-    0,
-  );
-  const salesCosts = metrics.perfumeCost + metrics.operatingExpenses;
-  const cashGeneration = metrics.paid - salesCosts - purchaseExpenses;
-  const receivable = Math.max(0, metrics.gross - metrics.paid);
   const inventoryCost = d.products.reduce(
     (sum, product) => sum + Math.max(0, product.stock) * product.cost,
     0,
   );
+  const [view, setView] = useState<FinanceInsightId | "menu">("menu");
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  function openView(next: FinanceInsightId | "menu") {
+    setView(next);
+    window.requestAnimationFrame(() =>
+      workspaceRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
+  }
+  const currentInsight = FINANCE_INSIGHTS.find((insight) => insight.id === view);
+  const payback = useMemo(() => bottlePaybackRows(d), [d]);
   const marketplacePendingValue = metrics.sales
     .filter(
       (sale) =>
@@ -12837,7 +12820,7 @@ function Finance({
     .reduce((sum, sale) => sum + amountDue(sale), 0);
 
   return (
-    <div className="financeWorkspace">
+    <div className="financeWorkspace" ref={workspaceRef}>
       <div className="workspaceToolbar financeMonthToolbar">
         <div>
           <span className="eyebrow">Centro financeiro</span>
@@ -12860,71 +12843,499 @@ function Finance({
         />
       </div>
 
-      <div className="financeMetricGrid">
-        <div className="metricCard metricBlue">
-          <span>Faturamento</span>
-          <b>{brl(metrics.gross)}</b>
-          <small>{metrics.orders} pedido(s)</small>
-          <ComparisonBadge value={metricDelta(metrics.gross, previous.gross)} label={comparisonLabel} />
+      {view === "menu" ? (
+        <div className="financeInsightMenu">
+          {FINANCE_INSIGHTS.map((insight) => {
+            const Icon = insight.icon;
+            const preview =
+              insight.id === "dre"
+                ? { value: brl(metrics.profit), label: "Lucro estimado no período" }
+                : insight.id === "stock"
+                  ? { value: brl(inventoryCost), label: "Custo dos ml disponíveis hoje" }
+                  : insight.id === "orders"
+                    ? {
+                        value: `${metrics.margin.toFixed(1).replace(".", ",")}%`,
+                        label: `Margem média · ${metrics.orders} pedido(s) no período`,
+                      }
+                    : {
+                        value: `${payback.paidOff} de ${payback.currentCount}`,
+                        label: "Frascos atuais que já se pagaram",
+                      };
+            return (
+              <button
+                type="button"
+                key={insight.id}
+                className={"financeInsightButton tone-" + insight.tone}
+                onClick={() => openView(insight.id)}
+              >
+                <span className="financeInsightIcon">
+                  <Icon />
+                </span>
+                <span className="financeInsightText">
+                  <b>{insight.title}</b>
+                  <small>{insight.description}</small>
+                </span>
+                <span className="financeInsightPreview">
+                  <strong>{preview.value}</strong>
+                  <small>{preview.label}</small>
+                </span>
+                <ChevronRight className="financeInsightArrow" />
+              </button>
+            );
+          })}
         </div>
-        <div className="metricCard metricGreen">
-          <span>Total recebido</span>
-          <b>{brl(metrics.paid)}</b>
-          <small>{metrics.gross ? Math.round((metrics.paid / metrics.gross) * 100) : 0}% realizado</small>
-        </div>
-        <div className="metricCard metricOrange">
-          <span>A receber</span>
-          <b>{brl(receivable)}</b>
-          <small>Vendas e repasses ainda abertos</small>
-        </div>
-        <div className="metricCard metricCyan">
-          <span>Lucro estimado</span>
-          <b>{brl(metrics.profit)}</b>
-          <small>Margem {metrics.margin.toFixed(1).replace(".", ",")}%</small>
-          <ComparisonBadge value={metricDelta(metrics.profit, previous.profit)} label={comparisonLabel} />
-        </div>
-        <div className="metricCard metricViolet">
-          <span>Compras no período</span>
-          <b>{brl(purchaseExpenses)}</b>
-          <small>{purchases.length} lançamento(s)</small>
-        </div>
-        <div className={"metricCard " + (cashGeneration >= 0 ? "metricGreen" : "metricRed")}>
-          <span>Geração de caixa</span>
-          <b>{brl(cashGeneration)}</b>
-          <small>Recebido − custos − compras</small>
-        </div>
-      </div>
-
-      <div className="financePrimaryGrid">
-        <PaymentBreakdown d={d} sales={metrics.sales} compact />
-        <div className="panel financeStatement">
-          <div className="panelHeading">
-            <div>
-              <span className="eyebrow">DRE gerencial</span>
-              <h2>Resultado do período</h2>
-              <p>Leitura simplificada do resultado operacional.</p>
+      ) : (
+        <div className="financeInsightView">
+          <div className="financeInsightBack">
+            <button type="button" className="secondary" onClick={() => openView("menu")}>
+              <ChevronLeft /> Voltar aos informativos
+            </button>
+            {currentInsight && !currentInsight.usesPeriod ? (
+              <small>Este informativo considera todo o histórico e não muda com o período.</small>
+            ) : null}
+          </div>
+          {view === "dre" ? (
+            <div className="panel financeStatement">
+              <div className="panelHeading">
+                <div>
+                  <span className="eyebrow">DRE gerencial</span>
+                  <h2>Resultado do período</h2>
+                  <p>Leitura simplificada do resultado operacional.</p>
+                </div>
+                <BarChart3 />
+              </div>
+              <div className="statementRows">
+                <div><span>Receita bruta</span><b>{brl(metrics.gross)}</b></div>
+                <div><span>(−) Custo dos perfumes</span><b>{brl(metrics.perfumeCost)}</b></div>
+                <div><span>(−) Taxas, fretes e insumos</span><b>{brl(metrics.operatingExpenses)}</b></div>
+                <div className="statementTotal"><span>Lucro estimado</span><b>{brl(metrics.profit)}</b></div>
+              </div>
+              <div className="financeHealthGrid">
+                <div><span>Margem</span><b>{metrics.margin.toFixed(1).replace(".", ",")}%</b></div>
+                <div><span>Estoque a custo</span><b>{brl(inventoryCost)}</b></div>
+                <div><span>Marketplace pendente</span><b>{brl(marketplacePendingValue)}</b></div>
+              </div>
             </div>
-            <BarChart3 />
-          </div>
-          <div className="statementRows">
-            <div><span>Receita bruta</span><b>{brl(metrics.gross)}</b></div>
-            <div><span>(−) Custo dos perfumes</span><b>{brl(metrics.perfumeCost)}</b></div>
-            <div><span>(−) Taxas, fretes e insumos</span><b>{brl(metrics.operatingExpenses)}</b></div>
-            <div className="statementTotal"><span>Lucro estimado</span><b>{brl(metrics.profit)}</b></div>
-          </div>
-          <div className="financeHealthGrid">
-            <div><span>Margem</span><b>{metrics.margin.toFixed(1).replace(".", ",")}%</b></div>
-            <div><span>Estoque a custo</span><b>{brl(inventoryCost)}</b></div>
-            <div><span>Marketplace pendente</span><b>{brl(marketplacePendingValue)}</b></div>
-          </div>
+          ) : view === "stock" ? (
+            <InventoryWorth d={d} />
+          ) : view === "orders" ? (
+            <ProfitControl d={d} sales={metrics.sales} set={set} notify={notify} initiallyOpen />
+          ) : (
+            <BottlePayback rows={payback.rows} />
+          )}
         </div>
-      </div>
+      )}
+    </div>
+  );
+}
 
-      <div className="financeSecondaryGrid single">
+
+// ─── Informativos do Resumo financeiro ───────────────────────────────────────
+
+type FinanceInsightId = "dre" | "stock" | "orders" | "payback";
+const FINANCE_INSIGHTS: {
+  id: FinanceInsightId;
+  title: string;
+  description: string;
+  icon: typeof BarChart3;
+  tone: "gold" | "blue" | "green" | "violet";
+  usesPeriod: boolean;
+}[] = [
+  {
+    id: "dre",
+    title: "DRE gerencial",
+    description: "Receita, custos e lucro do período, em formato de demonstrativo.",
+    icon: ReceiptText,
+    tone: "gold",
+    usesPeriod: true,
+  },
+  {
+    id: "stock",
+    title: "Patrimônio em estoque",
+    description: "Quanto vale o estoque de perfumes hoje e quanto ele pode render.",
+    icon: PackageOpen,
+    tone: "blue",
+    usesPeriod: false,
+  },
+  {
+    id: "orders",
+    title: "Rentabilidade por pedido",
+    description: "Venda, custo, despesas, lucro e margem de cada pedido do período.",
+    icon: TrendingUp,
+    tone: "green",
+    usesPeriod: true,
+  },
+  {
+    id: "payback",
+    title: "Retorno por frasco",
+    description: "Quanto falta vender de cada frasco para recuperar o valor pago.",
+    icon: Target,
+    tone: "violet",
+    usesPeriod: false,
+  },
+];
+
+function InventoryWorth({ d }: { d: D }) {
+  const rows = d.products
+    .map((product) => ({
+      product,
+      ml: Math.max(0, product.stock),
+      value: Math.max(0, product.stock) * product.cost,
+    }))
+    .filter((row) => row.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const total = rows.reduce((sum, row) => sum + row.value, 0);
+  const totalMl = rows.reduce((sum, row) => sum + row.ml, 0);
+  const byCategory = Array.from(
+    rows.reduce((map, row) => {
+      const key = row.product.category || "Sem categoria";
+      map.set(key, (map.get(key) || 0) + row.value);
+      return map;
+    }, new Map<string, number>()),
+  ).sort((a, b) => b[1] - a[1]);
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? rows : rows.slice(0, 12);
+  const percent = (value: number) =>
+    total ? `${((value / total) * 100).toFixed(1).replace(".", ",")}%` : "0%";
+  return (
+    <div className="inventoryWorth">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Patrimônio em estoque</span>
+            <h2>Quanto vale o estoque de perfumes</h2>
+            <p>
+              {totalMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml disponíveis em{" "}
+              {rows.length} perfume(s), pelo custo de compra.
+            </p>
+          </div>
+          <PackageOpen />
+        </div>
         <InventoryProjection d={d} />
       </div>
+      {byCategory.length ? (
+        <div className="panel inventoryWorthCategories">
+          <h3>Por categoria</h3>
+          <div>
+            {byCategory.map(([category, value]) => (
+              <span key={category}>
+                <small>{category}</small>
+                <b>{brl(value)}</b>
+                <em>{percent(value)}</em>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div className="panel inventoryWorthList">
+        <h3>Perfumes com mais dinheiro parado</h3>
+        {!rows.length ? (
+          <p className="empty">Nenhum perfume com estoque.</p>
+        ) : (
+          <>
+            {visible.map((row) => (
+              <div key={row.product.id} className="inventoryWorthRow">
+                <div>
+                  <b>
+                    {row.product.brand} {row.product.name}
+                  </b>
+                  <small>
+                    {row.ml.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml ·{" "}
+                    {brl(row.product.cost)}/ml
+                  </small>
+                </div>
+                <div className="inventoryWorthBar">
+                  <i style={{ width: `${total ? Math.max(2, (row.value / total) * 100) : 0}%` }} />
+                </div>
+                <div className="inventoryWorthValue">
+                  <b>{brl(row.value)}</b>
+                  <small>{percent(row.value)} do estoque</small>
+                </div>
+              </div>
+            ))}
+            {rows.length > 12 ? (
+              <button type="button" className="secondary" onClick={() => setShowAll((value) => !value)}>
+                {showAll ? "Mostrar só os 12 maiores" : `Ver todos os ${rows.length} perfumes`}
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
-      <ProfitControl d={d} sales={metrics.sales} set={set} notify={notify} />
+type BottlePaybackRow = {
+  key: string;
+  product: P;
+  bottleNumber: number;
+  current: boolean;
+  cost: number;
+  costEstimated: boolean;
+  revenue: number;
+  soldMl: number;
+  remainingMl: number;
+};
+
+/**
+ * Receita de cada item de uma venda: o total da venda é dividido entre os itens
+ * pelo preço de cada um (preço combinado no CRM ou tabela do frasco); sem preço
+ * para todos os itens, a divisão segue o custo dos ml de cada item.
+ */
+function saleItemRevenues(sale: V, d: D) {
+  if (isNoCost(sale)) return sale.items.map(() => 0);
+  const prices = sale.items.map((item) => {
+    if (Number.isFinite(item.unitPrice)) return Number(item.unitPrice);
+    const product = d.products.find((p) => p.id === item.productId);
+    const table = product?.bottlePrices?.[String(item.bottleNumber || product?.bottleNumber || 1)];
+    const value = item.isApc ? table?.apc : table?.decants?.[String(item.ml)];
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  });
+  let weights: number[];
+  if (prices.every((value) => value !== undefined && value > 0)) {
+    weights = prices as number[];
+  } else {
+    weights = sale.items.map((item) => {
+      const product = d.products.find((p) => p.id === item.productId);
+      return (Number(item.ml) || 0) * Number(item.unitCost ?? product?.cost ?? 0);
+    });
+    if (!weights.some((value) => value > 0)) weights = sale.items.map((item) => Number(item.ml) || 0);
+  }
+  const sum = weights.reduce((total, value) => total + value, 0);
+  return weights.map((value) => (sum > 0 ? (sale.total * value) / sum : 0));
+}
+
+function bottlePaybackRows(d: D) {
+  const revenue = new Map<string, number>();
+  const soldMl = new Map<string, number>();
+  const costMl = new Map<string, number>();
+  d.sales.forEach((sale) => {
+    if (sale.status === "cancelled" || isHistoricalSale(sale)) return;
+    const shares = saleItemRevenues(sale, d);
+    sale.items.forEach((item, index) => {
+      const product = d.products.find((p) => p.id === item.productId);
+      const key = `${item.productId}:${item.bottleNumber || product?.bottleNumber || 1}`;
+      const ml = Number(item.ml) || 0;
+      revenue.set(key, (revenue.get(key) || 0) + shares[index]);
+      soldMl.set(key, (soldMl.get(key) || 0) + ml);
+      costMl.set(key, (costMl.get(key) || 0) + ml * Number(item.unitCost ?? product?.cost ?? 0));
+    });
+  });
+  const rows: BottlePaybackRow[] = [];
+  d.products.forEach((product) => {
+    const currentNumber = product.bottleNumber || 1;
+    const numbers = new Set<number>([currentNumber]);
+    (product.bottleHistory || []).forEach((entry) => numbers.add(entry.number));
+    numbers.forEach((bottleNumber) => {
+      const key = `${product.id}:${bottleNumber}`;
+      const current = bottleNumber === currentNumber;
+      const entry = product.bottleHistory?.find((item) => item.number === bottleNumber);
+      const purchase =
+        (entry?.purchaseId ? d.purchases.find((item) => item.id === entry.purchaseId) : undefined) ||
+        d.purchases.find(
+          (item) =>
+            (item.productId === product.id || item.perfumeProductId === product.id) &&
+            (item.bottleNumbers || []).includes(bottleNumber),
+        );
+      const sold = soldMl.get(key) || 0;
+      const remaining = current ? Math.max(0, product.stock) : 0;
+      let cost = 0;
+      let costEstimated = false;
+      if (purchase && Number(purchase.qty) > 0 && Number(purchase.total) > 0) {
+        cost = Number(purchase.total) / Number(purchase.qty);
+      } else {
+        const registeredMl = Number(entry?.ml) || sold + remaining;
+        const perMl = current
+          ? product.cost
+          : sold > 0
+            ? (costMl.get(key) || 0) / sold
+            : product.cost;
+        cost = registeredMl * (Number(perMl) || 0);
+        costEstimated = true;
+      }
+      if (!(cost > 0)) return;
+      if (!current && !sold && !purchase) return;
+      rows.push({
+        key,
+        product,
+        bottleNumber,
+        current,
+        cost,
+        costEstimated,
+        revenue: revenue.get(key) || 0,
+        soldMl: sold,
+        remainingMl: remaining,
+      });
+    });
+  });
+  const currentRows = rows.filter((row) => row.current);
+  return {
+    rows,
+    currentCount: currentRows.length,
+    paidOff: currentRows.filter((row) => row.revenue >= row.cost).length,
+  };
+}
+
+function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
+  const [filter, setFilter] = useState<"recovering" | "paid" | "all">("recovering");
+  const [sort, setSort] = useState<"closest" | "missing" | "name">("closest");
+  const [includeOld, setIncludeOld] = useState(false);
+  const [query, setQuery] = useState("");
+  const scope = rows.filter((row) => includeOld || row.current);
+  const currentRows = rows.filter((row) => row.current);
+  const invested = currentRows.reduce((sum, row) => sum + row.cost, 0);
+  const recovered = currentRows.reduce((sum, row) => sum + Math.min(row.revenue, row.cost), 0);
+  const missing = Math.max(0, invested - recovered);
+  const profit = currentRows.reduce((sum, row) => sum + Math.max(0, row.revenue - row.cost), 0);
+  const search = query
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+  const list = scope
+    .filter((row) =>
+      filter === "all" ? true : filter === "paid" ? row.revenue >= row.cost : row.revenue < row.cost,
+    )
+    .filter((row) =>
+      !search
+        ? true
+        : `${row.product.brand} ${row.product.name}`
+            .normalize("NFD")
+            .replace(/[̀-ͯ]/g, "")
+            .toLowerCase()
+            .includes(search),
+    )
+    .sort((a, b) => {
+      if (sort === "name")
+        return `${a.product.brand} ${a.product.name}`.localeCompare(`${b.product.brand} ${b.product.name}`, "pt-BR") ||
+          b.bottleNumber - a.bottleNumber;
+      if (sort === "missing") return b.cost - b.revenue - (a.cost - a.revenue);
+      return b.revenue / b.cost - a.revenue / a.cost;
+    });
+  const recoveringCount = scope.filter((row) => row.revenue < row.cost).length;
+  const paidCount = scope.length - recoveringCount;
+  return (
+    <div className="bottlePayback">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Retorno por frasco</span>
+            <h2>Quanto falta para cada frasco se pagar</h2>
+            <p>
+              A barra enche conforme as vendas do frasco somam o valor pago por ele. Quando passa
+              do valor pago, vira lucro.
+            </p>
+          </div>
+          <Target />
+        </div>
+        <div className="paybackSummary">
+          <div>
+            <span>Investido nos frascos atuais</span>
+            <b>{brl(invested)}</b>
+          </div>
+          <div>
+            <span>Já recuperado</span>
+            <b>{brl(recovered)}</b>
+          </div>
+          <div className="missing">
+            <span>Falta recuperar</span>
+            <b>{brl(missing)}</b>
+          </div>
+          <div className="profit">
+            <span>Lucro dos frascos que já se pagaram</span>
+            <b>{brl(profit)}</b>
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <div className="paybackControls">
+          <div className="segmented">
+            <button className={filter === "recovering" ? "active" : ""} onClick={() => setFilter("recovering")}>
+              Recuperando ({recoveringCount})
+            </button>
+            <button className={filter === "paid" ? "active" : ""} onClick={() => setFilter("paid")}>
+              Já se pagaram ({paidCount})
+            </button>
+            <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
+              Todos
+            </button>
+          </div>
+          <input
+            type="search"
+            placeholder="Buscar perfume"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label="Buscar perfume"
+          />
+          <SysSelect
+            value={sort}
+            onChange={(event) => setSort(event.target.value as "closest" | "missing" | "name")}
+            aria-label="Ordenar frascos"
+          >
+            <option value="closest">Mais perto de se pagar</option>
+            <option value="missing">Maior valor faltante</option>
+            <option value="name">Nome do perfume</option>
+          </SysSelect>
+          <label className="paybackOld">
+            <input type="checkbox" checked={includeOld} onChange={(event) => setIncludeOld(event.target.checked)} />
+            Incluir frascos anteriores
+          </label>
+        </div>
+        {!list.length ? (
+          <p className="empty">Nenhum frasco nesta visão.</p>
+        ) : (
+          <div className="paybackList">
+            {list.map((row) => {
+              const paid = row.revenue >= row.cost;
+              const progress = Math.max(0, Math.min(100, (row.revenue / row.cost) * 100));
+              return (
+                <div key={row.key} className={"paybackRow" + (paid ? " paid" : "")}>
+                  <div className="paybackHead">
+                    <b>
+                      {row.product.brand} {row.product.name}
+                    </b>
+                    <small>
+                      Frasco nº {row.bottleNumber}
+                      {row.current ? " (atual)" : ""} · pago {brl(row.cost)}
+                      {row.costEstimated ? " (estimado pelo custo/ml)" : ""} · vendido {brl(row.revenue)} ·{" "}
+                      {row.current
+                        ? `${row.remainingMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml restantes`
+                        : "encerrado"}
+                    </small>
+                  </div>
+                  {paid ? (
+                    <div className="paybackProfit">
+                      <TrendingUp /> Lucro de {brl(row.revenue - row.cost)}
+                    </div>
+                  ) : (
+                    <div className="paybackProgress">
+                      <div
+                        className="paybackTrack"
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(progress)}
+                        aria-label={`${Math.round(progress)}% recuperado`}
+                      >
+                        <i style={{ width: `${progress}%` }} />
+                      </div>
+                      <div className="paybackMeta">
+                        <span>{progress.toFixed(0)}% recuperado</span>
+                        <span className="paybackMissing">Faltam {brl(row.cost - row.revenue)}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <small className="paybackNote">
+          Valor pago: o da compra do frasco (total da compra dividido pelos frascos). Sem compra
+          vinculada, é estimado pelos ml do frasco × custo por ml. Valor vendido: o total das vendas
+          não canceladas, dividido entre os itens de cada venda pelo preço de cada item.
+        </small>
+      </div>
     </div>
   );
 }
@@ -13057,13 +13468,15 @@ function ProfitControl({
   sales: providedSales,
   set,
   notify,
+  initiallyOpen,
 }: {
   d: D;
   sales?: V[];
   set: any;
   notify: (message: string) => void;
+  initiallyOpen?: boolean;
 }) {
-  const [showOrders, setShowOrders] = useState(false);
+  const [showOrders, setShowOrders] = useState(Boolean(initiallyOpen));
   const [salesFilter, setSalesFilter] = useState<"all" | "marketplace">("all");
   const [editingSale, setEditingSale] = useState<V | null>(null);
   const sales = (providedSales || d.sales).filter(
