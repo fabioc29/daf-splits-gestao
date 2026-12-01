@@ -13773,26 +13773,70 @@ type IdleRow = {
   turnover: number;
 };
 
+type PerfumeGroup = { key: string; products: P[]; representative: P; stock: number };
+
+/**
+ * Junta os registros do mesmo perfume (mesmo nome exibido). O sistema pode ter um
+ * registro do frasco antigo, já zerado, e outro do frasco novo com estoque: para
+ * reposição e giro, o perfume só está esgotado quando todos os registros estão zerados.
+ */
+function perfumeGroups(d: D): PerfumeGroup[] {
+  const map = new Map<string, P[]>();
+  d.products.forEach((product) => {
+    const key = normalizeSearch(productDisplayName(product));
+    map.set(key, [...(map.get(key) || []), product]);
+  });
+  return [...map.entries()].map(([key, products]) => ({
+    key,
+    products,
+    representative: [...products].sort(
+      (a, b) =>
+        Number(b.stock > 0) - Number(a.stock > 0) ||
+        (b.bottleNumber || 1) - (a.bottleNumber || 1) ||
+        b.stock - a.stock ||
+        b.id - a.id,
+    )[0],
+    stock: products.reduce((sum, product) => sum + Math.max(0, product.stock), 0),
+  }));
+}
+
+function groupMovement(group: PerfumeGroup, movement: ReturnType<typeof productMovement>) {
+  let lastSale: string | undefined;
+  let ml30 = 0;
+  let ml60 = 0;
+  let ml90 = 0;
+  group.products.forEach((product) => {
+    const stats = movement.get(product.id);
+    if (!stats) return;
+    if (stats.lastSale && (!lastSale || stats.lastSale > lastSale)) lastSale = stats.lastSale;
+    ml30 += stats.ml30;
+    ml60 += stats.ml60;
+    ml90 += stats.ml90;
+  });
+  return { lastSale, ml30, ml60, ml90 };
+}
+
 function stockIdleRows(d: D) {
   const movement = productMovement(d);
-  return d.products
-    .filter((product) => product.stock > 0)
-    .map<IdleRow>((product) => {
-      const stats = movement.get(product.id);
+  return perfumeGroups(d)
+    .filter((group) => group.stock > 0)
+    .map<IdleRow>((group) => {
+      const product = group.representative;
+      const stats = groupMovement(group, movement);
       const bottleStart = currentBottleStart(product, d);
       // Frasco recomprado depois da última venda: o dinheiro está parado desde a compra.
       const reference =
-        stats?.lastSale && bottleStart ? (bottleStart > stats.lastSale ? bottleStart : stats.lastSale) : stats?.lastSale || bottleStart;
-      const ml = Math.max(0, product.stock);
+        stats.lastSale && bottleStart ? (bottleStart > stats.lastSale ? bottleStart : stats.lastSale) : stats.lastSale || bottleStart;
+      const ml = group.stock;
       return {
         product,
         ml,
-        value: ml * product.cost,
-        lastSale: stats?.lastSale,
+        value: group.products.reduce((sum, item) => sum + Math.max(0, item.stock) * item.cost, 0),
+        lastSale: stats.lastSale,
         bottleStart,
         idleDays: daysSince(reference) ?? Number.POSITIVE_INFINITY,
-        ml90: stats?.ml90 || 0,
-        turnover: ml > 0 ? (stats?.ml90 || 0) / ml : 0,
+        ml90: stats.ml90,
+        turnover: ml > 0 ? stats.ml90 / ml : 0,
       };
     });
 }
@@ -13941,6 +13985,8 @@ type RestockRow = {
   daysLeft: number;
   endDate?: string;
   soldOut?: SoldOutInfo;
+  /** Prioridade de recompra do perfume (qualquer registro com o mesmo nome). */
+  priority?: P["restockPriority"];
 };
 
 type SoldOutCategory = "urgent" | "plausible" | "notRecommended";
@@ -13996,7 +14042,7 @@ function seedRestockPriorities(products: P[]) {
  * vendas antigas) ÷ meses entre a primeira compra ou venda e a última venda (esgotado)
  * ou hoje. A nota pondera um pouco a quantidade de frascos já comprados.
  */
-function productSalesProfiles(d: D) {
+function productSalesProfiles(d: D, groups: PerfumeGroup[] = perfumeGroups(d)) {
   const now = today();
   const sales = new Map<number, { ml: number; first?: string; last?: string }>();
   d.sales.forEach((sale) => {
@@ -14018,18 +14064,30 @@ function productSalesProfiles(d: D) {
     const current = firstPurchase.get(id);
     if (!current || date < current) firstPurchase.set(id, date);
   });
-  const profiles = new Map<number, { totalMl: number; months: number; perMonth: number; bottles: number; score: number }>();
-  d.products.forEach((product) => {
-    const entry = sales.get(product.id);
-    if (!entry?.ml) return;
-    const starts = [entry.first, firstPurchase.get(product.id)].filter(Boolean) as string[];
-    const start = starts.sort()[0];
-    const end = product.stock <= 0 ? entry.last : now;
+  // Uma nota por perfume (todos os registros com o mesmo nome juntos).
+  const profiles = new Map<string, { totalMl: number; months: number; perMonth: number; bottles: number; score: number }>();
+  groups.forEach((group) => {
+    let ml = 0;
+    const dates: string[] = [];
+    let last: string | undefined;
+    group.products.forEach((product) => {
+      const entry = sales.get(product.id);
+      if (entry?.ml) {
+        ml += entry.ml;
+        if (entry.first) dates.push(entry.first);
+        if (entry.last && (!last || entry.last > last)) last = entry.last;
+      }
+      const purchased = firstPurchase.get(product.id);
+      if (purchased) dates.push(purchased);
+    });
+    if (!ml) return;
+    const start = dates.sort()[0];
+    const end = group.stock <= 0 ? last : now;
     const months = Math.max(0.5, (daysSince(start, end) ?? 15) / 30);
-    const perMonth = entry.ml / months;
-    const bottles = Math.max(1, product.bottleNumber || 1);
-    profiles.set(product.id, {
-      totalMl: entry.ml,
+    const perMonth = ml / months;
+    const bottles = Math.max(1, ...group.products.map((product) => product.bottleNumber || 1));
+    profiles.set(group.key, {
+      totalMl: ml,
       months,
       perMonth,
       bottles,
@@ -14037,6 +14095,11 @@ function productSalesProfiles(d: D) {
     });
   });
   return profiles;
+}
+
+/** Prioridade definida para o perfume (qualquer registro com o mesmo nome). */
+function groupPriority(group: PerfumeGroup) {
+  return group.representative.restockPriority || group.products.find((product) => product.restockPriority)?.restockPriority;
 }
 
 const median = (values: number[]) => {
@@ -14051,11 +14114,11 @@ const median = (values: number[]) => {
  * fundador: o corte fica entre as notas típicas de cada grupo. Sem exemplos de um
  * grupo, usa a mediana da loja (25% acima = urgente; 40% abaixo = não recomendada).
  */
-function restockThresholds(d: D, profiles: ReturnType<typeof productSalesProfiles>) {
+function restockThresholds(perfumes: PerfumeGroup[], profiles: ReturnType<typeof productSalesProfiles>) {
   const groups: Record<SoldOutCategory, number[]> = { urgent: [], plausible: [], notRecommended: [] };
-  d.products.forEach((product) => {
-    const priority = product.restockPriority;
-    const profile = profiles.get(product.id);
+  perfumes.forEach((perfume) => {
+    const priority = groupPriority(perfume);
+    const profile = profiles.get(perfume.key);
     if (!profile || !priority || priority === "hidden") return;
     groups[priority].push(profile.score);
   });
@@ -14073,26 +14136,31 @@ function restockThresholds(d: D, profiles: ReturnType<typeof productSalesProfile
 
 function restockRows(d: D, windowDays: 30 | 60 | 90) {
   const movement = productMovement(d);
-  const profiles = productSalesProfiles(d);
-  const limits = restockThresholds(d, profiles);
-  return d.products
-    .filter((product) => {
-      const sold = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
+  const groups = perfumeGroups(d);
+  const profiles = productSalesProfiles(d, groups);
+  const limits = restockThresholds(groups, profiles);
+  const windowKey = `ml${windowDays}` as "ml30" | "ml60" | "ml90";
+  return groups
+    .filter((group) => {
+      const sold = groupMovement(group, movement)[windowKey];
       // Esgotados entram quando já tiveram alguma venda (para decidir a recompra).
-      return product.stock > 0 || sold > 0 || profiles.has(product.id);
+      return group.stock > 0 || sold > 0 || profiles.has(group.key);
     })
-    .map<RestockRow>((product) => {
-      const soldMl = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
-      const ml = Math.max(0, product.stock);
+    .map<RestockRow>((group) => {
+      const product = group.representative;
+      const soldMl = groupMovement(group, movement)[windowKey];
+      const ml = group.stock;
       const perDay = soldMl / windowDays;
       const daysLeft = ml <= 0 ? 0 : perDay > 0 ? ml / perDay : Number.POSITIVE_INFINITY;
-      const profile = profiles.get(product.id);
+      const profile = profiles.get(group.key);
       const score = profile?.score ?? perDay * 30;
       const suggested: SoldOutCategory =
         score >= limits.urgent ? "urgent" : score >= limits.plausible ? "plausible" : "notRecommended";
-      const manual = product.restockPriority && product.restockPriority !== "hidden" ? product.restockPriority : undefined;
+      const priority = groupPriority(group);
+      const manual = priority && priority !== "hidden" ? priority : undefined;
       return {
         product,
+        priority,
         ml,
         soldMl,
         perDay,
@@ -14121,14 +14189,15 @@ function RestockForecast({ d, set }: { d: D; set: any }) {
   const [query, setQuery] = useState("");
   const [showHidden, setShowHidden] = useState(false);
   const allRows = useMemo(() => restockRows(d, windowDays), [d, windowDays]);
-  const hiddenCount = allRows.filter((row) => row.product.restockPriority === "hidden").length;
-  const rows = allRows.filter((row) => showHidden || row.product.restockPriority !== "hidden");
+  const hiddenCount = allRows.filter((row) => row.priority === "hidden").length;
+  const rows = allRows.filter((row) => showHidden || row.priority !== "hidden");
   const soldOut = rows.filter((row) => row.ml <= 0);
   function setPriority(product: P, value: string) {
     set((current: D) => ({
       ...current,
+      // Vale para todos os registros do mesmo perfume (frasco antigo e novo).
       products: current.products.map((item) =>
-        item.id === product.id
+        normalizeSearch(productDisplayName(item)) === normalizeSearch(productDisplayName(product))
           ? {
               ...item,
               restockPriority:
@@ -14277,7 +14346,7 @@ function RestockForecast({ d, set }: { d: D; set: any }) {
                     <div className="insightRowStat restockPriorityPick">
                       <span>Prioridade de recompra</span>
                       <SysSelect
-                        value={row.product.restockPriority || "auto"}
+                        value={row.priority || "auto"}
                         onChange={(event) => setPriority(row.product, event.target.value)}
                         aria-label={`Prioridade de recompra de ${row.product.name}`}
                       >
