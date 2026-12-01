@@ -17289,3 +17289,123 @@ select.sysInvalid {
   color: var(--muted);
   font-size: 11px;
 }
+
+/* Editor do relatório de insumos: seleção + contagem física no mesmo cartão */
+.dashboardStockEditor header p {
+  font-size: 12px !important;
+  color: var(--muted) !important;
+}
+.dashboardStockEditorItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 62px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text);
+}
+.dashboardStockEditorItem.selected {
+  border-color: color-mix(in srgb, var(--gold) 60%, transparent);
+  background: var(--accent-soft);
+}
+.dashboardStockEditorItem.changed {
+  border-color: var(--gold);
+}
+.dashboardStockEditorItem label {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.dashboardStockEditorItem label input {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  accent-color: var(--gold);
+}
+.dashboardStockEditorItem label span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.dashboardStockEditorItem label b {
+  color: var(--text);
+  font-size: 13px;
+}
+.dashboardStockEditorItem label small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.dashboardStockQty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.dashboardStockQty input {
+  width: 82px !important;
+  height: 38px !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 9px !important;
+  background: var(--input, var(--panel)) !important;
+  color: var(--text) !important;
+  font-weight: 800;
+  text-align: right;
+}
+.dashboardStockQty input:focus-visible {
+  outline: none !important;
+  border-color: var(--gold) !important;
+}
+.dashboardStockQty small {
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 46px;
+}
+.dashboardStockEditor footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 6px;
+}
+.dashboardStockEditor footer button {
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-weight: 800;
+}
+.dashboardStockEditor footer button.secondary {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+/* Prioridade de recompra (esgotados) */
+.restockPriorityPick {
+  min-width: 230px;
+}
+.restockPriorityPick select {
+  height: 38px;
+  min-width: 230px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  padding: 0 10px;
+  font-weight: 700;
+}
+.restockHiddenToggle {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}

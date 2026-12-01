@@ -100,6 +100,8 @@ type SourceIdentity = { externalId?: string; legacyIds?: number[] };
 
 type P = SourceIdentity & {
   id: number;
+  /** Prioridade de recompra definida pelo fundador (sobrepõe a sugestão automática). */
+  restockPriority?: "urgent" | "plausible" | "notRecommended" | "hidden";
   brand: string;
   name: string;
   category: string;
@@ -298,6 +300,7 @@ type D = {
   brands: string[];
   orderSequenceVersion?: number;
   supplyInventoryVersion?: number;
+  restockPrioritySeed?: number;
   hacivatBottleCorrectionVersion?: number;
   marketplacePayoutDays?: { "TikTok Shop": number; Shopee: number };
   catalogSettings: CatalogSettings;
@@ -3047,7 +3050,8 @@ function normalizeData(stored: any): D {
 
   return {
     ...merged,
-    products,
+    products: merged.restockPrioritySeed ? products : seedRestockPriorities(products),
+    restockPrioritySeed: 1,
     orderSequenceVersion: 1,
     supplyInventoryVersion: 1,
     hacivatBottleCorrectionVersion: 1,
@@ -4820,6 +4824,9 @@ function Dash({ d, set }: { d: D; set: any }) {
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [stockReportEditOpen, setStockReportEditOpen] = useState(false);
   const [stockReportDraft, setStockReportDraft] = useState<number[]>([]);
+  // Contagem física digitada no editor, por insumo (vazio = sem alteração).
+  const [stockQtyDraft, setStockQtyDraft] = useState<Record<number, string>>({});
+  const [stockQtyError, setStockQtyError] = useState("");
   const [monthKey, setMonthKey] = useState(today().slice(0, 7));
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
@@ -5091,6 +5098,10 @@ function Dash({ d, set }: { d: D; set: any }) {
             className="secondary"
             onClick={() => {
               setStockReportDraft([...(d.dashboardSupplyReportIds || [])]);
+              setStockQtyDraft(
+                Object.fromEntries(d.supplies.map((supply) => [supply.id, formatSupplyQty(supplyOnHand(supply))])),
+              );
+              setStockQtyError("");
               setStockReportEditOpen(true);
             }}
           >
@@ -5162,7 +5173,10 @@ function Dash({ d, set }: { d: D; set: any }) {
               <div>
                 <small>VISÃO GERAL</small>
                 <h2>Editar relatório de estoque</h2>
-                <p>Escolha quais insumos deseja acompanhar no dashboard.</p>
+                <p>
+                  Marque os insumos que aparecem no dashboard e corrija a quantidade de cada um
+                  com a contagem física.
+                </p>
               </div>
               <button type="button" onClick={() => setStockReportEditOpen(false)}>
                 <X />
@@ -5171,45 +5185,90 @@ function Dash({ d, set }: { d: D; set: any }) {
             <div className="dashboardStockEditorList">
               {d.supplies.map((supply) => {
                 const checked = stockReportDraft.includes(supply.id);
+                const draft = stockQtyDraft[supply.id] ?? "";
+                const changed =
+                  draft.trim() !== "" &&
+                  Math.abs(parseDecimal(draft) - supplyOnHand(supply)) > 0.0001;
                 return (
-                  <label key={supply.id} className={checked ? "selected" : ""}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(event) =>
-                        setStockReportDraft((current) =>
-                          event.target.checked
-                            ? [...current, supply.id]
-                            : current.filter((id) => id !== supply.id),
-                        )
-                      }
-                    />
-                    <span>
-                      <b>{supply.name}</b>
-                      <small>
-                        {formatSupplyQty(supplyOnHand(supply))} {supply.unit}
-                      </small>
-                    </span>
-                  </label>
+                  <div
+                    key={supply.id}
+                    className={"dashboardStockEditorItem" + (checked ? " selected" : "") + (changed ? " changed" : "")}
+                  >
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) =>
+                          setStockReportDraft((current) =>
+                            event.target.checked
+                              ? [...current, supply.id]
+                              : current.filter((id) => id !== supply.id),
+                          )
+                        }
+                      />
+                      <span>
+                        <b>{supply.name}</b>
+                        <small>
+                          {changed
+                            ? `era ${formatSupplyQty(supplyOnHand(supply))} ${supply.unit}`
+                            : "Mostrar no dashboard"}
+                        </small>
+                      </span>
+                    </label>
+                    <div className="dashboardStockQty">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={draft}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setStockQtyError("");
+                          setStockQtyDraft((current) => ({ ...current, [supply.id]: value }));
+                        }}
+                        aria-label={`Quantidade em estoque de ${supply.name}`}
+                      />
+                      <small>{supply.unit || "un."}</small>
+                    </div>
+                  </div>
                 );
               })}
             </div>
+            {stockQtyError ? <p className="paymentEntryError">{stockQtyError}</p> : null}
             <footer>
-              <button type="button" onClick={() => setStockReportEditOpen(false)}>
+              <button type="button" className="secondary" onClick={() => setStockReportEditOpen(false)}>
                 Cancelar
               </button>
               <button
                 type="button"
                 className="primary"
                 onClick={() => {
+                  const counts = new Map<number, number>();
+                  for (const supply of d.supplies) {
+                    const draft = (stockQtyDraft[supply.id] ?? "").trim();
+                    if (!draft) continue;
+                    const value = parseDecimal(draft);
+                    if (!Number.isFinite(value) || value < 0) {
+                      setStockQtyError(`Quantidade inválida em ${supply.name}.`);
+                      return;
+                    }
+                    if (Math.abs(value - supplyOnHand(supply)) > 0.0001) counts.set(supply.id, value);
+                  }
                   set((current: D) => ({
                     ...current,
                     dashboardSupplyReportIds: [...stockReportDraft],
+                    supplies: current.supplies.map((supply) =>
+                      counts.has(supply.id)
+                        ? activateNextSupplyLot({
+                            ...supply,
+                            ...supplyCountAdjustment(supply, counts.get(supply.id)!),
+                          })
+                        : supply,
+                    ),
                   }));
                   setStockReportEditOpen(false);
                 }}
               >
-                Salvar itens
+                Salvar
               </button>
             </footer>
           </div>
@@ -13138,7 +13197,7 @@ function Finance({
           ) : view === "idle" ? (
             <StockIdle rows={idleRows} />
           ) : view === "restock" ? (
-            <RestockForecast d={d} />
+            <RestockForecast d={d} set={set} />
           ) : (
             <BottlePayback rows={payback.rows} />
           )}
@@ -13533,8 +13592,8 @@ function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
                       </div>
                       {inStock(row) ? (
                         <div className="paybackRemaining">
-                          <b>{row.remainingMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml</b>
-                          <small>restantes, agora só lucro</small>
+                          <b>{row.remainingMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml restantes</b>
+                          <small>Agora, o que vender será lucro</small>
                         </div>
                       ) : null}
                     </div>
@@ -13812,7 +13871,16 @@ type RestockRow = {
 };
 
 type SoldOutCategory = "urgent" | "plausible" | "notRecommended";
-type SoldOutInfo = { category: SoldOutCategory; lifeDays?: number; perDay: number; storePerDay: number };
+type SoldOutInfo = {
+  category: SoldOutCategory;
+  manual: boolean;
+  suggested: SoldOutCategory;
+  totalMl: number;
+  months: number;
+  perMonth: number;
+  bottles: number;
+  score: number;
+};
 const SOLD_OUT_LABEL: Record<SoldOutCategory, { label: string; tone: string }> = {
   urgent: { label: "Comprar urgente", tone: "danger" },
   plausible: { label: "Compra plausível", tone: "warn" },
@@ -13820,70 +13888,136 @@ const SOLD_OUT_LABEL: Record<SoldOutCategory, { label: string; tone: string }> =
 };
 
 /**
- * Velocidade de venda do frasco atual de cada perfume: ml vendidos desse frasco
- * ÷ dias entre a entrada do frasco e a última venda (esgotado) ou hoje (em estoque).
+ * Prioridades de recompra informadas pelo fundador em 01/12/2026 para os perfumes
+ * esgotados. Aplicadas uma única vez (restockPrioritySeed) e editáveis na tela.
  */
-function bottleSpeeds(d: D) {
-  const now = today();
-  const bottleSales = new Map<number, { ml: number; first?: string; last?: string }>();
-  d.sales.forEach((sale) => {
-    if (sale.status === "cancelled" || !sale.date) return;
-    sale.items.forEach((item) => {
-      const product = d.products.find((p) => p.id === item.productId);
-      if (!product || (item.bottleNumber || 1) !== (product.bottleNumber || 1)) return;
-      const entry = bottleSales.get(product.id) || { ml: 0 };
-      entry.ml += Number(item.ml) || 0;
-      const date = sale.date.slice(0, 10);
-      if (!entry.first || date < entry.first) entry.first = date;
-      if (!entry.last || date > entry.last) entry.last = date;
-      bottleSales.set(product.id, entry);
-    });
+const FOUNDER_RESTOCK_SEED: [string, NonNullable<P["restockPriority"]>][] = [
+  ["sospirovibrato", "urgent"],
+  ["regent", "urgent"],
+  ["elliur", "plausible"],
+  ["thriller", "plausible"],
+  ["powerfully", "plausible"],
+  ["invictus", "plausible"],
+  ["sexontherocks", "plausible"],
+  ["allure", "plausible"],
+  ["idole", "notRecommended"],
+  ["effervescentsummer", "hidden"],
+];
+function seedRestockPriorities(products: P[]) {
+  const key = (value: string) =>
+    value
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+  return products.map((product) => {
+    if (product.restockPriority || product.stock > 0) return product;
+    const name = key(`${product.brand} ${product.name}`);
+    const match = FOUNDER_RESTOCK_SEED.find(([needle]) => name.includes(needle));
+    return match ? { ...product, restockPriority: match[1] } : product;
   });
-  const speeds = new Map<number, { perDay: number; lifeDays: number }>();
-  d.products.forEach((product) => {
-    const entry = bottleSales.get(product.id);
-    if (!entry?.ml) return;
-    const start = currentBottleStart(product, d) || entry.first;
-    const end = product.stock <= 0 ? entry.last : now;
-    const lifeDays = Math.max(1, daysSince(start, end) ?? 1);
-    speeds.set(product.id, { perDay: entry.ml / lifeDays, lifeDays });
-  });
-  const values = [...speeds.values()].map((item) => item.perDay).sort((a, b) => a - b);
-  const median = values.length
-    ? values.length % 2
-      ? values[(values.length - 1) / 2]
-      : (values[values.length / 2 - 1] + values[values.length / 2]) / 2
-    : 0;
-  return { speeds, median };
 }
 
-/** Classifica um perfume esgotado pela velocidade com que o frasco acabou, comparada à da loja. */
-function classifySoldOut(perDay: number, storePerDay: number): SoldOutCategory {
-  if (storePerDay > 0) {
-    if (perDay >= storePerDay * 1.25) return "urgent";
-    if (perDay >= storePerDay * 0.6) return "plausible";
-    return "notRecommended";
-  }
-  if (perDay >= 1.5) return "urgent";
-  if (perDay >= 0.5) return "plausible";
-  return "notRecommended";
+/**
+ * Saída de cada perfume em todo o histórico: ml vendidos (todos os frascos, inclusive
+ * vendas antigas) ÷ meses entre a primeira compra ou venda e a última venda (esgotado)
+ * ou hoje. A nota pondera um pouco a quantidade de frascos já comprados.
+ */
+function productSalesProfiles(d: D) {
+  const now = today();
+  const sales = new Map<number, { ml: number; first?: string; last?: string }>();
+  d.sales.forEach((sale) => {
+    if (sale.status === "cancelled" || !sale.date) return;
+    const date = sale.date.slice(0, 10);
+    sale.items.forEach((item) => {
+      const entry = sales.get(item.productId) || { ml: 0 };
+      entry.ml += Number(item.ml) || 0;
+      if (!entry.first || date < entry.first) entry.first = date;
+      if (!entry.last || date > entry.last) entry.last = date;
+      sales.set(item.productId, entry);
+    });
+  });
+  const firstPurchase = new Map<number, string>();
+  d.purchases.forEach((purchase) => {
+    const id = purchase.productId || purchase.perfumeProductId;
+    if (!id || !purchase.date) return;
+    const date = purchase.date.slice(0, 10);
+    const current = firstPurchase.get(id);
+    if (!current || date < current) firstPurchase.set(id, date);
+  });
+  const profiles = new Map<number, { totalMl: number; months: number; perMonth: number; bottles: number; score: number }>();
+  d.products.forEach((product) => {
+    const entry = sales.get(product.id);
+    if (!entry?.ml) return;
+    const starts = [entry.first, firstPurchase.get(product.id)].filter(Boolean) as string[];
+    const start = starts.sort()[0];
+    const end = product.stock <= 0 ? entry.last : now;
+    const months = Math.max(0.5, (daysSince(start, end) ?? 15) / 30);
+    const perMonth = entry.ml / months;
+    const bottles = Math.max(1, product.bottleNumber || 1);
+    profiles.set(product.id, {
+      totalMl: entry.ml,
+      months,
+      perMonth,
+      bottles,
+      score: perMonth * (1 + 0.15 * (bottles - 1)),
+    });
+  });
+  return profiles;
+}
+
+const median = (values: number[]) => {
+  if (!values.length) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+/**
+ * Limites da sugestão automática, aprendidos com as prioridades definidas pelo
+ * fundador: o corte fica entre as notas típicas de cada grupo. Sem exemplos de um
+ * grupo, usa a mediana da loja (25% acima = urgente; 40% abaixo = não recomendada).
+ */
+function restockThresholds(d: D, profiles: ReturnType<typeof productSalesProfiles>) {
+  const groups: Record<SoldOutCategory, number[]> = { urgent: [], plausible: [], notRecommended: [] };
+  d.products.forEach((product) => {
+    const priority = product.restockPriority;
+    const profile = profiles.get(product.id);
+    if (!profile || !priority || priority === "hidden") return;
+    groups[priority].push(profile.score);
+  });
+  const store = median([...profiles.values()].map((profile) => profile.score)) || 0;
+  const mUrgent = median(groups.urgent);
+  const mPlausible = median(groups.plausible) ?? store;
+  const mNot = median(groups.notRecommended);
+  const between = (a: number, b: number) => (a > 0 && b > 0 ? Math.sqrt(a * b) : (a + b) / 2);
+  return {
+    urgent: mUrgent !== undefined && mUrgent > mPlausible ? between(mUrgent, mPlausible) : mPlausible * 1.25,
+    plausible: mNot !== undefined && mNot < mPlausible ? between(mPlausible, mNot) : mPlausible * 0.6,
+    learned: Boolean(groups.urgent.length || groups.plausible.length || groups.notRecommended.length),
+  };
 }
 
 function restockRows(d: D, windowDays: 30 | 60 | 90) {
   const movement = productMovement(d);
-  const { speeds, median } = bottleSpeeds(d);
+  const profiles = productSalesProfiles(d);
+  const limits = restockThresholds(d, profiles);
   return d.products
     .filter((product) => {
       const sold = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
-      return product.stock > 0 || sold > 0;
+      // Esgotados entram quando já tiveram alguma venda (para decidir a recompra).
+      return product.stock > 0 || sold > 0 || profiles.has(product.id);
     })
     .map<RestockRow>((product) => {
       const soldMl = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
       const ml = Math.max(0, product.stock);
       const perDay = soldMl / windowDays;
       const daysLeft = ml <= 0 ? 0 : perDay > 0 ? ml / perDay : Number.POSITIVE_INFINITY;
-      const speed = speeds.get(product.id);
-      const soldOutPerDay = speed?.perDay ?? perDay;
+      const profile = profiles.get(product.id);
+      const score = profile?.score ?? perDay * 30;
+      const suggested: SoldOutCategory =
+        score >= limits.urgent ? "urgent" : score >= limits.plausible ? "plausible" : "notRecommended";
+      const manual = product.restockPriority && product.restockPriority !== "hidden" ? product.restockPriority : undefined;
       return {
         product,
         ml,
@@ -13894,22 +14028,43 @@ function restockRows(d: D, windowDays: 30 | 60 | 90) {
         soldOut:
           ml <= 0
             ? {
-                category: classifySoldOut(soldOutPerDay, median),
-                lifeDays: speed?.lifeDays,
-                perDay: soldOutPerDay,
-                storePerDay: median,
+                category: manual || suggested,
+                manual: Boolean(manual),
+                suggested,
+                totalMl: profile?.totalMl ?? soldMl,
+                months: profile?.months ?? windowDays / 30,
+                perMonth: profile?.perMonth ?? perDay * 30,
+                bottles: profile?.bottles ?? Math.max(1, product.bottleNumber || 1),
+                score,
               }
             : undefined,
       };
     });
 }
 
-function RestockForecast({ d }: { d: D }) {
+function RestockForecast({ d, set }: { d: D; set: any }) {
   const [windowDays, setWindowDays] = useState<30 | 60 | 90>(60);
   const [filter, setFilter] = useState<"all" | "15" | "30" | "soldout" | "still">("all");
   const [query, setQuery] = useState("");
-  const rows = useMemo(() => restockRows(d, windowDays), [d, windowDays]);
+  const [showHidden, setShowHidden] = useState(false);
+  const allRows = useMemo(() => restockRows(d, windowDays), [d, windowDays]);
+  const hiddenCount = allRows.filter((row) => row.product.restockPriority === "hidden").length;
+  const rows = allRows.filter((row) => showHidden || row.product.restockPriority !== "hidden");
   const soldOut = rows.filter((row) => row.ml <= 0);
+  function setPriority(product: P, value: string) {
+    set((current: D) => ({
+      ...current,
+      products: current.products.map((item) =>
+        item.id === product.id
+          ? {
+              ...item,
+              restockPriority:
+                value === "auto" ? undefined : (value as NonNullable<P["restockPriority"]>),
+            }
+          : item,
+      ),
+    }));
+  }
   const soldOutUrgent = soldOut.filter((row) => row.soldOut?.category === "urgent").length;
   const inStock = rows.filter((row) => row.ml > 0);
   const within = (days: number) => inStock.filter((row) => row.daysLeft <= days);
@@ -13924,7 +14079,7 @@ function RestockForecast({ d }: { d: D }) {
         const rank = { urgent: 0, plausible: 1, notRecommended: 2 };
         return (
           rank[a.soldOut?.category || "notRecommended"] - rank[b.soldOut?.category || "notRecommended"] ||
-          (b.soldOut?.perDay || 0) - (a.soldOut?.perDay || 0)
+          (b.soldOut?.score || 0) - (a.soldOut?.score || 0)
         );
       }
       return a.daysLeft - b.daysLeft || b.perDay - a.perDay;
@@ -14023,12 +14178,14 @@ function RestockForecast({ d }: { d: D }) {
                     <small>
                       {row.soldOut ? (
                         <>
-                          Frasco nº {row.product.bottleNumber || 1}
-                          {row.soldOut.lifeDays ? ` esgotou em ${row.soldOut.lifeDays} dia(s)` : " esgotado"} · média de{" "}
-                          {formatInsightMl(row.soldOut.perDay * 30)}/mês
-                          {row.soldOut.storePerDay > 0
-                            ? ` (média da loja: ${formatInsightMl(row.soldOut.storePerDay * 30)}/mês)`
-                            : ""}
+                          {row.soldOut.bottles} frasco(s) comprado(s) · vendeu {formatInsightMl(row.soldOut.totalMl)} em{" "}
+                          {row.soldOut.months < 1
+                            ? `${Math.round(row.soldOut.months * 30)} dias`
+                            : `${row.soldOut.months.toFixed(1).replace(".", ",")} meses`}{" "}
+                          (≈ {formatInsightMl(row.soldOut.perMonth)}/mês) ·{" "}
+                          {row.soldOut.manual
+                            ? `prioridade definida por você (a sugestão automática seria ${SOLD_OUT_LABEL[row.soldOut.suggested].label.toLowerCase()})`
+                            : "sugestão automática"}
                         </>
                       ) : (
                         <>
@@ -14043,10 +14200,27 @@ function RestockForecast({ d }: { d: D }) {
                       </div>
                     ) : null}
                   </div>
-                  <div className="insightRowStat">
-                    <span>Em estoque</span>
-                    <b>{formatInsightMl(row.ml)}</b>
-                  </div>
+                  {row.ml <= 0 ? (
+                    <div className="insightRowStat restockPriorityPick">
+                      <span>Prioridade de recompra</span>
+                      <SysSelect
+                        value={row.product.restockPriority || "auto"}
+                        onChange={(event) => setPriority(row.product, event.target.value)}
+                        aria-label={`Prioridade de recompra de ${row.product.name}`}
+                      >
+                        <option value="auto">Automática ({SOLD_OUT_LABEL[row.soldOut?.suggested || "plausible"].label})</option>
+                        <option value="urgent">Comprar urgente</option>
+                        <option value="plausible">Compra plausível</option>
+                        <option value="notRecommended">Compra não recomendada</option>
+                        <option value="hidden">Não mostrar na reposição</option>
+                      </SysSelect>
+                    </div>
+                  ) : (
+                    <div className="insightRowStat">
+                      <span>Em estoque</span>
+                      <b>{formatInsightMl(row.ml)}</b>
+                    </div>
+                  )}
                   <div className="insightRowStat strong">
                     <span>{row.ml > 0 ? "Acaba em" : "Reposição"}</span>
                     <b>
@@ -14066,10 +14240,16 @@ function RestockForecast({ d }: { d: D }) {
         <small className="paybackNote">
           Ritmo: ml vendidos (vendas não canceladas, incluindo brindes) no período escolhido ÷ dias
           do período. Previsão: ml em estoque ÷ ritmo diário. A barra mostra a cobertura em relação
-          a 90 dias. Esgotados: a média de saída do último frasco (da compra até a última venda) é
-          comparada à média da loja. Comprar urgente: 25% ou mais acima da média. Compra
-          plausível: até 40% abaixo da média. Compra não recomendada: mais lenta que isso.
+          a 90 dias. Esgotados: a sugestão usa a saída do perfume em todo o histórico (ml vendidos
+          desde a primeira compra ou venda até a última venda, com um peso extra para quem já teve
+          vários frascos) e aprende os cortes com as prioridades que você define: quanto mais
+          perfumes você classificar, mais a sugestão se parece com o seu julgamento.
         </small>
+        {hiddenCount ? (
+          <button type="button" className="linkButton restockHiddenToggle" onClick={() => setShowHidden((value) => !value)}>
+            {showHidden ? "Esconder" : "Mostrar"} {hiddenCount} perfume(s) fora da reposição
+          </button>
+        ) : null}
       </div>
     </div>
   );
