@@ -17129,3 +17129,163 @@ select.sysInvalid {
   .stockFilters.insightFilters,
   .insightCards { grid-template-columns: 1fr !important; }
 }
+
+/* Insumos: detalhe do lote atual quando há lote na fila */
+.supplyLotDetail {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Busca de cliente na venda: sem o contorno dourado do foco no campo interno */
+.saleClientSelectorSearch input:focus,
+.saleClientSelectorSearch input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+.saleClientSelectorSearch:focus-within {
+  border-color: var(--line-strong);
+}
+
+/* Pedidos do CRM dentro de Vendas */
+.crmOrdersSalesButton,
+.crmBackToSales {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+}
+.crmOrdersSalesButton svg,
+.crmBackToSales svg {
+  width: 17px;
+  height: 17px;
+}
+.crmOrdersSalesButton.hasPending {
+  border-color: var(--danger) !important;
+}
+.crmOrdersBadge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* Histórico de pagamentos (Vendas a receber) */
+.paymentHistoryDialog {
+  width: min(620px, calc(100vw - 32px));
+  display: grid;
+  gap: 16px;
+}
+.paymentHistoryDialog header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.paymentHistorySummary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.paymentHistorySummary > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.paymentHistorySummary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paymentHistorySummary b {
+  font-size: 18px;
+}
+.paymentHistorySummary b.ok,
+.paymentHistoryInstallments em.ok {
+  color: var(--success);
+}
+.paymentHistorySummary b.danger {
+  color: var(--danger);
+}
+.paymentHistoryList {
+  display: grid;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.paymentHistoryRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.paymentHistoryRow > span {
+  display: grid;
+  gap: 2px;
+}
+.paymentHistoryRow > span:last-child {
+  justify-items: end;
+  text-align: right;
+}
+.paymentHistoryRow small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paymentHistoryRow.untracked b:first-child {
+  color: var(--muted);
+}
+.paymentHistoryInstallments {
+  display: grid;
+  gap: 6px;
+}
+.paymentHistoryInstallments h3 {
+  margin: 0 0 2px;
+  font-size: 13px;
+}
+.paymentHistoryInstallments > div {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 14px;
+  font-size: 13px;
+}
+.paymentHistoryInstallments em {
+  font-style: normal;
+  font-weight: 800;
+  color: var(--warning);
+}
+@media (max-width: 560px) {
+  .paymentHistorySummary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Retorno por frasco: ml restantes dos frascos que já se pagaram */
+.paybackPaidInfo {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.paybackRemaining {
+  display: grid;
+  gap: 1px;
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.paybackRemaining b {
+  font-size: 17px;
+  color: var(--gold);
+}
+.paybackRemaining small {
+  color: var(--muted);
+  font-size: 11px;
+}

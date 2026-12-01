@@ -43,6 +43,7 @@ import {
   Ban,
   Search,
   Clock3,
+  History as HistoryIcon,
   ReceiptText,
   Printer,
   ChevronLeft,
@@ -225,6 +226,8 @@ type V = SourceIdentity & {
   discount?: { percent: number; reason?: string };
   /** Identificador do pedido no CRM que originou esta venda. */
   crmRequestId?: string;
+  /** Pagamentos registrados pela baixa em Vendas a receber. */
+  paymentHistory?: { date: string; amount: number; recordedAt?: string }[];
 };
 type B = {
   id: number;
@@ -306,7 +309,6 @@ type Modal = { type: string; id?: number } | null;
 const DEFAULT_MENU_ORDER = [
   "dashboard",
   "sales",
-  "crm-orders",
   "prepare",
   "shipping",
   "purchases",
@@ -502,13 +504,6 @@ function readLocalUiSettings(): LocalUiSettings {
     ];
     // Usuários que já tinham uma ordem salva recebem o novo menu exatamente
     // abaixo de Financeiro. Depois disso, qualquer reordenação manual é respeitada.
-    // O menu de pedidos do CRM entra logo abaixo de Vendas para quem já tinha ordem salva.
-    if (!storedOrder.includes("crm-orders")) {
-      const currentIndex = menuOrder.indexOf("crm-orders");
-      if (currentIndex >= 0) menuOrder.splice(currentIndex, 1);
-      const salesIndex = menuOrder.indexOf("sales");
-      menuOrder.splice(salesIndex >= 0 ? salesIndex + 1 : 0, 0, "crm-orders");
-    }
     if (!storedOrder.includes("achievements")) {
       const currentIndex = menuOrder.indexOf("achievements");
       if (currentIndex >= 0) menuOrder.splice(currentIndex, 1);
@@ -1112,6 +1107,46 @@ type SupplyHealth = {
   moderateMax: number;
 };
 
+/** Quantidade física em mãos: lote atual + lotes já comprados que entram na fila. */
+function supplyPendingQty(supply: S) {
+  return (supply.pendingLots || []).reduce((sum, lot) => sum + Math.max(0, Number(lot.qty) || 0), 0);
+}
+function supplyOnHand(supply: S) {
+  return Math.max(0, Number(supply.stock) || 0) + supplyPendingQty(supply);
+}
+const formatSupplyQty = (value: number) =>
+  value.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+
+/**
+ * Ajusta o insumo para uma contagem física total: mantém os lotes da fila (do
+ * mais antigo para o mais novo) até onde a contagem cobre e põe o resto no lote atual.
+ */
+function supplyCountAdjustment(supply: S, total: number) {
+  const pending = (supply.pendingLots || []).map((lot) => ({ ...lot, qty: Math.max(0, Number(lot.qty) || 0) }));
+  const pendingTotal = pending.reduce((sum, lot) => sum + lot.qty, 0);
+  if (total >= pendingTotal) {
+    const stock = total - pendingTotal;
+    return {
+      stock,
+      pendingLots: pending,
+      activeLotQty: Math.max(stock, Math.max(0, Number(supply.activeLotQty) || 0)),
+    };
+  }
+  // Contagem menor que a fila: o lote atual acabou e a fila é reduzida do lote mais novo.
+  let excess = pendingTotal - total;
+  const trimmed = [...pending];
+  for (let index = trimmed.length - 1; index >= 0 && excess > 0; index--) {
+    const used = Math.min(trimmed[index].qty, excess);
+    trimmed[index] = { ...trimmed[index], qty: trimmed[index].qty - used };
+    excess -= used;
+  }
+  return {
+    stock: 0,
+    pendingLots: trimmed.filter((lot) => lot.qty > 0),
+    activeLotQty: Math.max(0, Number(supply.activeLotQty) || 0),
+  };
+}
+
 function supplyHealth(supply: S): SupplyHealth | null {
   const key = supplyStockKey(supply.name);
   let criticalMax: number | null = null;
@@ -1147,7 +1182,7 @@ function supplyHealth(supply: S): SupplyHealth | null {
   }
 
   if (criticalMax === null || moderateMax === null) return null;
-  const stock = Math.max(0, Number(supply.stock) || 0);
+  const stock = supplyOnHand(supply);
   if (stock <= criticalMax)
     return { status: "critical", label: "Crítico", criticalMax, moderateMax };
   if (stock <= moderateMax)
@@ -1174,13 +1209,13 @@ function supplyReplenishmentBaseline(supply: S) {
   if (key.includes("envelopeapc")) return 50;
 
   return Math.max(
-    Math.max(0, Number(supply.stock) || 0),
+    supplyOnHand(supply),
     Math.max(0, Number(supply.activeLotQty) || 0),
   );
 }
 
 function supplyReplenishmentProgress(supply: S) {
-  const current = Math.max(0, Number(supply.stock) || 0);
+  const current = supplyOnHand(supply);
   const baseline = supplyReplenishmentBaseline(supply);
   if (baseline <= 0) return 0;
   return Math.max(0, Math.min(100, (current / baseline) * 100));
@@ -1295,7 +1330,6 @@ const SIDEBAR_LOGO = `${import.meta.env.BASE_URL}daf-logo.webp`;
 const nav = [
   ["dashboard", "Visão geral", LayoutDashboard],
   ["sales", "Vendas", ShoppingBag],
-  ["crm-orders", "Pedidos para aprovar", Inbox],
   ["prepare", "Pedidos para preparar", ClipboardCheck],
   ["shipping", "Envios", Truck],
   ["purchases", "Compras", ShoppingCart],
@@ -1719,7 +1753,8 @@ function System({ session }: { session: Session }) {
     (order) => order.status === "pending" && new Date(order.expiresAt).getTime() > Date.now(),
   ).length;
   const navAlerts: Record<string, number> = {
-    "crm-orders": crmPendingCount,
+    // Pedidos do CRM ficam dentro de Vendas: o contador aparece no item Vendas.
+    sales: crmPendingCount,
     receivables: data.sales.filter(
       (s) =>
         s.status !== "cancelled" &&
@@ -1843,6 +1878,8 @@ const action =
               ? "Precificação"
               : page === "shipping-mandabem"
               ? "MandaBem"
+              : page === "crm-orders"
+              ? "Pedidos para aprovar"
               : nav.find((item) => item[0] === page)?.[1] || "Painel";
   if (!ready)
     return (
@@ -2099,7 +2136,7 @@ const action =
             return (
               <button
                 key={id}
-                className={page === id ? "on" : ""}
+                className={page === id || (id === "sales" && page === "crm-orders") ? "on" : ""}
                 onClick={() => setPage(id)}
               >
                 <Icon />
@@ -2152,7 +2189,21 @@ const action =
             <h1>{pageTitle}</h1>
           </div>
           <div className="headerActions">
-            {crmPendingCount > 0 && page !== "crm-orders" ? (
+            {page === "crm-orders" ? (
+              <button className="secondary crmBackToSales" onClick={() => setPage("sales")}>
+                <ChevronLeft /> Voltar
+              </button>
+            ) : null}
+            {page === "sales" ? (
+              <button
+                className={"secondary crmOrdersSalesButton" + (crmPendingCount ? " hasPending" : "")}
+                onClick={() => setPage("crm-orders")}
+              >
+                <Inbox /> Pedidos para aprovar
+                {crmPendingCount ? <span className="crmOrdersBadge">{crmPendingCount}</span> : null}
+              </button>
+            ) : null}
+            {crmPendingCount > 0 && page !== "crm-orders" && page !== "sales" ? (
               <button
                 className="secondary crmOrdersHeaderAlert"
                 onClick={() => setPage("crm-orders")}
@@ -4385,7 +4436,13 @@ function RegionChart({
         </div>
 
         <div className="dashboardMiniLegend regionLegend">
-          {(selectedRegion ? stateRows : rows).map((item) => {
+          {(selectedRegion
+            ? stateRows
+            : rows.filter(
+                // "Não informado" só aparece quando há venda sem estado.
+                (item) => item.region !== "Não informado" || item.revenue > 0 || item.orders > 0,
+              )
+          ).map((item) => {
             const isState = "state" in item;
             const label = isState ? item.state : item.region;
             const value = item.revenue;
@@ -4430,9 +4487,6 @@ function RegionChart({
           })}
         </div>
 
-        <small className="regionMarketplaceNote">
-          * Não considera vendas de TikTok Shop e Shopee.
-        </small>
       </div>
 
       {unidentifiedOpen ? (
@@ -5064,15 +5118,12 @@ function Dash({ d, set }: { d: D; set: any }) {
                   ) : null}
                 </div>
                 <b>
-                  {Math.max(0, supply.stock).toLocaleString("pt-BR", {
-                    maximumFractionDigits: 2,
-                  })}{" "}
-                  {supplyDisplayUnit(supply)}
+                  {formatSupplyQty(supplyOnHand(supply))} {supplyDisplayUnit(supply)}
                 </b>
-                {(supply.pendingLots || []).length ? (
+                {supplyPendingQty(supply) > 0 ? (
                   <small>
-                    +{(supply.pendingLots || []).reduce((sum, lot) => sum + lot.qty, 0)}{" "}
-                    {supplyDisplayUnit(supply)} em próximo lote
+                    {formatSupplyQty(Math.max(0, supply.stock))} no lote atual +{" "}
+                    {formatSupplyQty(supplyPendingQty(supply))} do próximo lote
                   </small>
                 ) : (
                   <small>
@@ -5136,10 +5187,7 @@ function Dash({ d, set }: { d: D; set: any }) {
                     <span>
                       <b>{supply.name}</b>
                       <small>
-                        {supply.stock.toLocaleString("pt-BR", {
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        {supply.unit}
+                        {formatSupplyQty(supplyOnHand(supply))} {supply.unit}
                       </small>
                     </span>
                   </label>
@@ -7738,9 +7786,12 @@ function Receivables({
       : Boolean(sale.dueDate) && sale.dueDate! < today(),
   ).length;
 
+  const [historySale, setHistorySale] = useState<V | null>(null);
+  const [paymentDate, setPaymentDate] = useState(today());
   function recordPayment(sale: V) {
     setPaymentSale(sale);
     setPaymentAmount("");
+    setPaymentDate(today());
     setPaymentError("");
   }
 
@@ -7754,6 +7805,10 @@ function Receivables({
     }
     if (amount > remaining + 0.01) {
       setPaymentError(`O valor não pode ultrapassar o saldo de ${brl(remaining)}.`);
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate) || paymentDate > today()) {
+      setPaymentError("Informe a data do pagamento (hoje ou uma data passada).");
       return;
     }
 
@@ -7778,7 +7833,16 @@ function Receivables({
             paid: accumulated <= paidTowardSchedule + 0.01,
           };
         });
-        return { ...sale, paid, installments };
+        const registered = Math.min(amount, sale.total - sale.paid);
+        return {
+          ...sale,
+          paid,
+          installments,
+          paymentHistory: [
+            ...(sale.paymentHistory || []),
+            { date: paymentDate, amount: registered, recordedAt: new Date().toISOString() },
+          ],
+        };
       }),
     }));
 
@@ -7857,6 +7921,9 @@ function Receivables({
                     <button className="iconButton" onClick={() => edit(sale.id)}>
                       <Pencil /> Editar
                     </button>
+                    <button className="iconButton" onClick={() => setHistorySale(sale)}>
+                      <HistoryIcon /> Histórico
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -7909,7 +7976,19 @@ function Receivables({
               </span>
             </div>
             <label>
-              <span>Quanto o cliente pagou agora?</span>
+              <span>Data do pagamento</span>
+              <DateInput
+                value={paymentDate}
+                max={today()}
+                onChange={(event) => {
+                  setPaymentDate(event.target.value);
+                  setPaymentError("");
+                }}
+                aria-label="Data do pagamento"
+              />
+            </label>
+            <label>
+              <span>Quanto o cliente pagou?</span>
               <input
                 autoFocus
                 type="text"
@@ -7940,7 +8019,122 @@ function Receivables({
           </form>
         </div>
       ) : null}
+      {historySale ? (
+        <PaymentHistoryDialog
+          sale={d.sales.find((sale) => sale.id === historySale.id) || historySale}
+          d={d}
+          close={() => setHistorySale(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** Histórico de pagamentos de uma venda a receber. */
+function PaymentHistoryDialog({ sale, d, close }: { sale: V; d: D; close: () => void }) {
+  const history = [...(sale.paymentHistory || [])].sort(
+    (a, b) => a.date.localeCompare(b.date) || String(a.recordedAt || "").localeCompare(String(b.recordedAt || "")),
+  );
+  const registered = history.reduce((sum, entry) => sum + entry.amount, 0);
+  // Valor pago antes do histórico existir (entrada na venda ou baixas antigas).
+  const untracked = Math.max(0, Math.round((sale.paid - registered) * 100) / 100);
+  const remaining = Math.max(0, sale.total - sale.paid);
+  let running = untracked;
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <div className="systemDialog paymentHistoryDialog" role="dialog" aria-labelledby="payment-history-title">
+        <header>
+          <div>
+            <small>VENDAS A RECEBER</small>
+            <h2 id="payment-history-title">Histórico de pagamentos</h2>
+            <p>
+              Pedido #{orderNo(sale.id)} · {saleCustomer(sale, d)} · venda de {dateBR(sale.date)}
+            </p>
+          </div>
+          <button type="button" onClick={close} aria-label="Fechar">
+            <X />
+          </button>
+        </header>
+        <div className="paymentHistorySummary">
+          <div>
+            <span>Total da venda</span>
+            <b>{brl(sale.total)}</b>
+          </div>
+          <div>
+            <span>Já pago</span>
+            <b className="ok">{brl(sale.paid)}</b>
+          </div>
+          <div>
+            <span>Falta pagar</span>
+            <b className={remaining > 0 ? "danger" : "ok"}>{brl(remaining)}</b>
+          </div>
+        </div>
+        <div className="paymentHistoryList">
+          {!history.length && !untracked ? (
+            <p className="empty">Nenhum pagamento registrado ainda.</p>
+          ) : null}
+          {untracked > 0 ? (
+            <div className="paymentHistoryRow untracked">
+              <span>
+                <b>Sem data registrada</b>
+                <small>Pago na venda ou antes de o histórico existir</small>
+              </span>
+              <span>
+                <b>{brl(untracked)}</b>
+                <small>saldo depois: {brl(Math.max(0, sale.total - untracked))}</small>
+              </span>
+            </div>
+          ) : null}
+          {history.map((entry, index) => {
+            running += entry.amount;
+            return (
+              <div key={index} className="paymentHistoryRow">
+                <span>
+                  <b>{dateBR(entry.date)}</b>
+                  <small>
+                    {entry.recordedAt
+                      ? `Baixa registrada em ${new Date(entry.recordedAt).toLocaleString("pt-BR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}`
+                      : "Baixa registrada"}
+                  </small>
+                </span>
+                <span>
+                  <b>{brl(entry.amount)}</b>
+                  <small>saldo depois: {brl(Math.max(0, sale.total - running))}</small>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {sale.installments?.length ? (
+          <div className="paymentHistoryInstallments">
+            <h3>Parcelas combinadas</h3>
+            {sale.installments.map((installment, index) => (
+              <div key={index}>
+                <span>{installment.date ? dateBR(installment.date) : "Sem data"}</span>
+                <span>{brl(installment.amount)}</span>
+                <em className={installment.paid ? "ok" : "pending"}>{installment.paid ? "Paga" : "Em aberto"}</em>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <footer>
+          <button type="button" className="primary" onClick={close}>
+            Fechar
+          </button>
+        </footer>
+      </div>
+    </div>
   );
 }
 
@@ -9790,11 +9984,13 @@ function Stock({
                       </td>
                       <td>
                         <strong>
-                          {Math.max(0, s.stock).toLocaleString("pt-BR", {
-                            maximumFractionDigits: 2,
-                          })}{" "}
-                          {s.unit}
+                          {formatSupplyQty(supplyOnHand(s))} {s.unit}
                         </strong>
+                        {supplyPendingQty(s) > 0 ? (
+                          <small className="supplyLotDetail">
+                            lote atual: {formatSupplyQty(Math.max(0, s.stock))}
+                          </small>
+                        ) : null}
                       </td>
                       <td>{s.cost ? brl(s.cost) : "—"}</td>
                       <td>{s.attachCost ? "Sim" : "Não"}</td>
@@ -13331,8 +13527,16 @@ function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
                     </small>
                   </div>
                   {paid ? (
-                    <div className="paybackProfit">
-                      <TrendingUp /> Lucro de {brl(row.revenue - row.cost)}
+                    <div className="paybackPaidInfo">
+                      <div className="paybackProfit">
+                        <TrendingUp /> Lucro de {brl(row.revenue - row.cost)}
+                      </div>
+                      {inStock(row) ? (
+                        <div className="paybackRemaining">
+                          <b>{row.remainingMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml</b>
+                          <small>restantes, agora só lucro</small>
+                        </div>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="paybackProgress">
@@ -13604,10 +13808,70 @@ type RestockRow = {
   perDay: number;
   daysLeft: number;
   endDate?: string;
+  soldOut?: SoldOutInfo;
 };
+
+type SoldOutCategory = "urgent" | "plausible" | "notRecommended";
+type SoldOutInfo = { category: SoldOutCategory; lifeDays?: number; perDay: number; storePerDay: number };
+const SOLD_OUT_LABEL: Record<SoldOutCategory, { label: string; tone: string }> = {
+  urgent: { label: "Comprar urgente", tone: "danger" },
+  plausible: { label: "Compra plausível", tone: "warn" },
+  notRecommended: { label: "Compra não recomendada", tone: "muted" },
+};
+
+/**
+ * Velocidade de venda do frasco atual de cada perfume: ml vendidos desse frasco
+ * ÷ dias entre a entrada do frasco e a última venda (esgotado) ou hoje (em estoque).
+ */
+function bottleSpeeds(d: D) {
+  const now = today();
+  const bottleSales = new Map<number, { ml: number; first?: string; last?: string }>();
+  d.sales.forEach((sale) => {
+    if (sale.status === "cancelled" || !sale.date) return;
+    sale.items.forEach((item) => {
+      const product = d.products.find((p) => p.id === item.productId);
+      if (!product || (item.bottleNumber || 1) !== (product.bottleNumber || 1)) return;
+      const entry = bottleSales.get(product.id) || { ml: 0 };
+      entry.ml += Number(item.ml) || 0;
+      const date = sale.date.slice(0, 10);
+      if (!entry.first || date < entry.first) entry.first = date;
+      if (!entry.last || date > entry.last) entry.last = date;
+      bottleSales.set(product.id, entry);
+    });
+  });
+  const speeds = new Map<number, { perDay: number; lifeDays: number }>();
+  d.products.forEach((product) => {
+    const entry = bottleSales.get(product.id);
+    if (!entry?.ml) return;
+    const start = currentBottleStart(product, d) || entry.first;
+    const end = product.stock <= 0 ? entry.last : now;
+    const lifeDays = Math.max(1, daysSince(start, end) ?? 1);
+    speeds.set(product.id, { perDay: entry.ml / lifeDays, lifeDays });
+  });
+  const values = [...speeds.values()].map((item) => item.perDay).sort((a, b) => a - b);
+  const median = values.length
+    ? values.length % 2
+      ? values[(values.length - 1) / 2]
+      : (values[values.length / 2 - 1] + values[values.length / 2]) / 2
+    : 0;
+  return { speeds, median };
+}
+
+/** Classifica um perfume esgotado pela velocidade com que o frasco acabou, comparada à da loja. */
+function classifySoldOut(perDay: number, storePerDay: number): SoldOutCategory {
+  if (storePerDay > 0) {
+    if (perDay >= storePerDay * 1.25) return "urgent";
+    if (perDay >= storePerDay * 0.6) return "plausible";
+    return "notRecommended";
+  }
+  if (perDay >= 1.5) return "urgent";
+  if (perDay >= 0.5) return "plausible";
+  return "notRecommended";
+}
 
 function restockRows(d: D, windowDays: 30 | 60 | 90) {
   const movement = productMovement(d);
+  const { speeds, median } = bottleSpeeds(d);
   return d.products
     .filter((product) => {
       const sold = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
@@ -13618,6 +13882,8 @@ function restockRows(d: D, windowDays: 30 | 60 | 90) {
       const ml = Math.max(0, product.stock);
       const perDay = soldMl / windowDays;
       const daysLeft = ml <= 0 ? 0 : perDay > 0 ? ml / perDay : Number.POSITIVE_INFINITY;
+      const speed = speeds.get(product.id);
+      const soldOutPerDay = speed?.perDay ?? perDay;
       return {
         product,
         ml,
@@ -13625,6 +13891,15 @@ function restockRows(d: D, windowDays: 30 | 60 | 90) {
         perDay,
         daysLeft,
         endDate: Number.isFinite(daysLeft) && ml > 0 ? addDaysISO(daysLeft) : undefined,
+        soldOut:
+          ml <= 0
+            ? {
+                category: classifySoldOut(soldOutPerDay, median),
+                lifeDays: speed?.lifeDays,
+                perDay: soldOutPerDay,
+                storePerDay: median,
+              }
+            : undefined,
       };
     });
 }
@@ -13635,6 +13910,7 @@ function RestockForecast({ d }: { d: D }) {
   const [query, setQuery] = useState("");
   const rows = useMemo(() => restockRows(d, windowDays), [d, windowDays]);
   const soldOut = rows.filter((row) => row.ml <= 0);
+  const soldOutUrgent = soldOut.filter((row) => row.soldOut?.category === "urgent").length;
   const inStock = rows.filter((row) => row.ml > 0);
   const within = (days: number) => inStock.filter((row) => row.daysLeft <= days);
   const still = inStock.filter((row) => !Number.isFinite(row.daysLeft));
@@ -13643,12 +13919,19 @@ function RestockForecast({ d }: { d: D }) {
     filter === "15" ? within(15) : filter === "30" ? within(30) : filter === "soldout" ? soldOut : filter === "still" ? still : inStock;
   const list = scope
     .filter((row) => !search || normalizeSearch(`${row.product.brand} ${row.product.name}`).includes(search))
-    .sort((a, b) =>
-      filter === "soldout" ? b.perDay - a.perDay : a.daysLeft - b.daysLeft || b.perDay - a.perDay,
-    );
+    .sort((a, b) => {
+      if (filter === "soldout") {
+        const rank = { urgent: 0, plausible: 1, notRecommended: 2 };
+        return (
+          rank[a.soldOut?.category || "notRecommended"] - rank[b.soldOut?.category || "notRecommended"] ||
+          (b.soldOut?.perDay || 0) - (a.soldOut?.perDay || 0)
+        );
+      }
+      return a.daysLeft - b.daysLeft || b.perDay - a.perDay;
+    });
   const status = (row: RestockRow) =>
     row.ml <= 0
-      ? { tone: "danger", label: "Esgotado" }
+      ? SOLD_OUT_LABEL[row.soldOut?.category || "plausible"]
       : !Number.isFinite(row.daysLeft)
         ? { tone: "muted", label: "Sem vendas no período" }
         : row.daysLeft <= 15
@@ -13687,7 +13970,13 @@ function RestockForecast({ d }: { d: D }) {
             >
               <span>{chip.label}</span>
               <b>{chip.count}</b>
-              <small>{filter === chip.id ? "Clique para ver todos" : "perfume(s)"}</small>
+              <small>
+                {filter === chip.id
+                  ? "Clique para ver todos"
+                  : chip.id === "soldout" && soldOutUrgent
+                    ? `${soldOutUrgent} para comprar urgente`
+                    : "perfume(s)"}
+              </small>
             </button>
           ))}
         </div>
@@ -13732,8 +14021,21 @@ function RestockForecast({ d }: { d: D }) {
                       <em className={"insightTag " + info.tone}>{info.label}</em>
                     </b>
                     <small>
-                      Frasco nº {row.product.bottleNumber || 1} · vende ~{perMonth(row)} por mês (
-                      {formatInsightMl(row.soldMl)} em {windowDays} dias)
+                      {row.soldOut ? (
+                        <>
+                          Frasco nº {row.product.bottleNumber || 1}
+                          {row.soldOut.lifeDays ? ` esgotou em ${row.soldOut.lifeDays} dia(s)` : " esgotado"} · média de{" "}
+                          {formatInsightMl(row.soldOut.perDay * 30)}/mês
+                          {row.soldOut.storePerDay > 0
+                            ? ` (média da loja: ${formatInsightMl(row.soldOut.storePerDay * 30)}/mês)`
+                            : ""}
+                        </>
+                      ) : (
+                        <>
+                          Frasco nº {row.product.bottleNumber || 1} · vende ~{perMonth(row)} por mês (
+                          {formatInsightMl(row.soldMl)} em {windowDays} dias)
+                        </>
+                      )}
                     </small>
                     {row.ml > 0 ? (
                       <div className={"restockTrack " + info.tone}>
@@ -13764,7 +14066,9 @@ function RestockForecast({ d }: { d: D }) {
         <small className="paybackNote">
           Ritmo: ml vendidos (vendas não canceladas, incluindo brindes) no período escolhido ÷ dias
           do período. Previsão: ml em estoque ÷ ritmo diário. A barra mostra a cobertura em relação
-          a 90 dias.
+          a 90 dias. Esgotados: a média de saída do último frasco (da compra até a última venda) é
+          comparada à média da loja. Comprar urgente: 25% ou mais acima da média. Compra
+          plausível: até 40% abaixo da média. Compra não recomendada: mais lenta que isso.
         </small>
       </div>
     </div>
@@ -14261,12 +14565,10 @@ function InventoryEdit({
                 ...s,
                 name: String(f.name),
                 unit: String(f.unit),
-                stock,
+                // O campo é a contagem física total; os lotes na fila continuam
+                // separados (para o custo), e o lote atual fica com o restante.
+                ...supplyCountAdjustment(s, stock),
                 cost,
-                activeLotQty: Math.max(
-                  stock,
-                  Math.max(0, Number(s.activeLotQty) || 0),
-                ),
                 attachCost: f.attachCost === "Sim",
               })
             : s,
@@ -14418,7 +14720,12 @@ function InventoryEdit({
           <>
             <Field n="name" l="Nome" v={supply.name} />
             <Field n="unit" l="Unidade" v={supply.unit} />
-            <Field n="stock" l="Estoque atual" t="number" v={supply.stock} />
+            <Field
+              n="stock"
+              l={supplyPendingQty(supply) > 0 ? "Estoque atual (contagem total, incluindo o próximo lote)" : "Estoque atual"}
+              t="number"
+              v={supplyOnHand(supply)}
+            />
             <Field
               n="cost"
               l="Preço por unidade (R$)"
