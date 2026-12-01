@@ -170,4 +170,61 @@ export class FabioStateWriter {
     this.queue = task;
     return task;
   }
+
+  /**
+   * Aprova um pedido do CRM: grava o estado com a venda (mesma trava de revisão
+   * do save) e marca o pedido como aprovado na mesma transação do banco.
+   * Um erro do pedido (já decidido, venda repetida) não bloqueia o gravador,
+   * porque nada foi gravado; só o conflito de revisão bloqueia, como no save.
+   */
+  approveOrder(draft: any, requestId: string, saleExternalId: string) {
+    const payload = structuredClone(draft);
+    this.pending += 1;
+    const task = this.queue
+      .catch(() => undefined)
+      .then(async () => {
+        if (this.stopped) throw Error("STATE_WRITER_CLOSED");
+        if (this.blocked) throw new StateConflict();
+        if (!this.snapshot.identitiesReady) {
+          throw Error("IDENTITIES_ADOPTION_REQUIRED");
+        }
+        const { data, error } = await this.client.rpc("daf_crm_approve_order", {
+          p_id: requestId,
+          p_expected_revision: this.snapshot.revision,
+          p_data: newIdentities(payload, this.snapshot.data),
+          p_sale_external_id: saleExternalId,
+        });
+        if (error) {
+          if (
+            error.code === "40001" ||
+            String(error.message || "").includes("REVISION_CONFLICT")
+          ) {
+            this.blocked = true;
+            throw new StateConflict();
+          }
+          const err = Error(
+            String(error.message || "").match(/^[A-Z_]+/)?.[0] || "APPROVE_FAILED",
+          );
+          throw err;
+        }
+        if (
+          typeof data?.revision !== "string" ||
+          !/^\d+$/.test(data.revision) ||
+          !data.data ||
+          typeof data.data !== "object"
+        ) {
+          this.blocked = true;
+          throw Error("INVALID_PERSISTED_STATE");
+        }
+        const saved = { revision: data.revision as string, data: data.data };
+        this.snapshot = { ...saved, identitiesReady: true };
+        const publication = this.publish(this.snapshot);
+        return { saved, publication, orderRequest: data.orderRequest };
+      })
+      .finally(() => {
+        this.pending -= 1;
+      });
+    this.queue = task;
+    return task;
+  }
 }
