@@ -42,6 +42,7 @@ import {
   Trash2,
   Ban,
   Search,
+  Clock3,
   ReceiptText,
   Printer,
   ChevronLeft,
@@ -12810,6 +12811,14 @@ function Finance({
   }
   const currentInsight = FINANCE_INSIGHTS.find((insight) => insight.id === view);
   const payback = useMemo(() => bottlePaybackRows(d), [d]);
+  const idleRows = useMemo(() => stockIdleRows(d), [d]);
+  const idle60 = idleRows
+    .filter((row) => row.idleDays >= 60)
+    .reduce((acc, row) => ({ value: acc.value + row.value, count: acc.count + 1 }), { value: 0, count: 0 });
+  const restockSoon = useMemo(
+    () => restockRows(d, 60).filter((row) => row.ml > 0 && row.daysLeft <= 15).length,
+    [d],
+  );
   const marketplacePendingValue = metrics.sales
     .filter(
       (sale) =>
@@ -12857,10 +12866,20 @@ function Finance({
                         value: `${metrics.margin.toFixed(1).replace(".", ",")}%`,
                         label: `Margem média · ${metrics.orders} pedido(s) no período`,
                       }
-                    : {
-                        value: `${payback.paidOff} de ${payback.currentCount}`,
-                        label: "Frascos atuais que já se pagaram",
-                      };
+                    : insight.id === "payback"
+                      ? {
+                          value: `${payback.paidOff} de ${payback.currentCount}`,
+                          label: "Frascos em estoque que já se pagaram",
+                        }
+                      : insight.id === "idle"
+                        ? {
+                            value: brl(idle60.value),
+                            label: `Parados há 60+ dias · ${idle60.count} perfume(s)`,
+                          }
+                        : {
+                            value: `${restockSoon} perfume(s)`,
+                            label: "Acabam em até 15 dias (ritmo de 60 dias)",
+                          };
             return (
               <button
                 type="button"
@@ -12888,10 +12907,10 @@ function Finance({
         <div className="financeInsightView">
           <div className="financeInsightBack">
             <button type="button" className="secondary" onClick={() => openView("menu")}>
-              <ChevronLeft /> Voltar aos informativos
+              <ChevronLeft /> Voltar
             </button>
             {currentInsight && !currentInsight.usesPeriod ? (
-              <small>Este informativo considera todo o histórico e não muda com o período.</small>
+              <small>Este informativo não depende do período escolhido.</small>
             ) : null}
           </div>
           {view === "dre" ? (
@@ -12920,6 +12939,10 @@ function Finance({
             <InventoryWorth d={d} />
           ) : view === "orders" ? (
             <ProfitControl d={d} sales={metrics.sales} set={set} notify={notify} initiallyOpen />
+          ) : view === "idle" ? (
+            <StockIdle rows={idleRows} />
+          ) : view === "restock" ? (
+            <RestockForecast d={d} />
           ) : (
             <BottlePayback rows={payback.rows} />
           )}
@@ -12932,13 +12955,13 @@ function Finance({
 
 // ─── Informativos do Resumo financeiro ───────────────────────────────────────
 
-type FinanceInsightId = "dre" | "stock" | "orders" | "payback";
+type FinanceInsightId = "dre" | "stock" | "orders" | "payback" | "idle" | "restock";
 const FINANCE_INSIGHTS: {
   id: FinanceInsightId;
   title: string;
   description: string;
   icon: typeof BarChart3;
-  tone: "gold" | "blue" | "green" | "violet";
+  tone: "gold" | "blue" | "green" | "violet" | "rose" | "teal";
   usesPeriod: boolean;
 }[] = [
   {
@@ -12971,6 +12994,22 @@ const FINANCE_INSIGHTS: {
     description: "Quanto falta vender de cada frasco para recuperar o valor pago.",
     icon: Target,
     tone: "violet",
+    usesPeriod: false,
+  },
+  {
+    id: "idle",
+    title: "Estoque parado",
+    description: "Perfumes sem venda há 30, 60 ou 90 dias e o dinheiro preso neles.",
+    icon: Clock3,
+    tone: "rose",
+    usesPeriod: false,
+  },
+  {
+    id: "restock",
+    title: "Previsão de reposição",
+    description: "Pelo ritmo de venda, em quantos dias cada frasco acaba.",
+    icon: CalendarDays,
+    tone: "teal",
     usesPeriod: false,
   },
 ];
@@ -13168,7 +13207,7 @@ function bottlePaybackRows(d: D) {
       });
     });
   });
-  const currentRows = rows.filter((row) => row.current);
+  const currentRows = rows.filter((row) => row.current && row.remainingMl > 0);
   return {
     rows,
     currentCount: currentRows.length,
@@ -13177,43 +13216,35 @@ function bottlePaybackRows(d: D) {
 }
 
 function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
-  const [filter, setFilter] = useState<"recovering" | "paid" | "all">("recovering");
-  const [sort, setSort] = useState<"closest" | "missing" | "name">("closest");
-  const [includeOld, setIncludeOld] = useState(false);
+  const [order, setOrder] = useState<"unpaid" | "paid" | "missing" | "name">("unpaid");
+  const [showSoldOut, setShowSoldOut] = useState(false);
   const [query, setQuery] = useState("");
-  const scope = rows.filter((row) => includeOld || row.current);
-  const currentRows = rows.filter((row) => row.current);
-  const invested = currentRows.reduce((sum, row) => sum + row.cost, 0);
-  const recovered = currentRows.reduce((sum, row) => sum + Math.min(row.revenue, row.cost), 0);
+  const inStock = (row: BottlePaybackRow) => row.current && row.remainingMl > 0;
+  const scope = rows.filter((row) => showSoldOut || inStock(row));
+  const soldOutCount = rows.filter((row) => !inStock(row)).length;
+  const invested = scope.reduce((sum, row) => sum + row.cost, 0);
+  const recovered = scope.reduce((sum, row) => sum + Math.min(row.revenue, row.cost), 0);
   const missing = Math.max(0, invested - recovered);
-  const profit = currentRows.reduce((sum, row) => sum + Math.max(0, row.revenue - row.cost), 0);
-  const search = query
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .trim();
+  const profit = scope.reduce((sum, row) => sum + Math.max(0, row.revenue - row.cost), 0);
+  const search = normalizeSearch(query);
+  const isPaid = (row: BottlePaybackRow) => row.revenue >= row.cost;
+  const byProgress = (a: BottlePaybackRow, b: BottlePaybackRow) =>
+    isPaid(a) && isPaid(b) ? b.revenue - b.cost - (a.revenue - a.cost) : b.revenue / b.cost - a.revenue / a.cost;
   const list = scope
-    .filter((row) =>
-      filter === "all" ? true : filter === "paid" ? row.revenue >= row.cost : row.revenue < row.cost,
-    )
-    .filter((row) =>
-      !search
-        ? true
-        : `${row.product.brand} ${row.product.name}`
-            .normalize("NFD")
-            .replace(/[̀-ͯ]/g, "")
-            .toLowerCase()
-            .includes(search),
-    )
+    .filter((row) => !search || normalizeSearch(`${row.product.brand} ${row.product.name}`).includes(search))
     .sort((a, b) => {
-      if (sort === "name")
-        return `${a.product.brand} ${a.product.name}`.localeCompare(`${b.product.brand} ${b.product.name}`, "pt-BR") ||
-          b.bottleNumber - a.bottleNumber;
-      if (sort === "missing") return b.cost - b.revenue - (a.cost - a.revenue);
-      return b.revenue / b.cost - a.revenue / a.cost;
+      if (order === "name")
+        return (
+          `${a.product.brand} ${a.product.name}`.localeCompare(`${b.product.brand} ${b.product.name}`, "pt-BR") ||
+          b.bottleNumber - a.bottleNumber
+        );
+      if (order === "missing") return b.cost - b.revenue - (a.cost - a.revenue);
+      const groupA = isPaid(a) ? 1 : 0;
+      const groupB = isPaid(b) ? 1 : 0;
+      if (groupA !== groupB) return order === "unpaid" ? groupA - groupB : groupB - groupA;
+      return byProgress(a, b);
     });
-  const recoveringCount = scope.filter((row) => row.revenue < row.cost).length;
-  const paidCount = scope.length - recoveringCount;
+  const unpaidCount = scope.filter((row) => !isPaid(row)).length;
   return (
     <div className="bottlePayback">
       <div className="panel">
@@ -13230,7 +13261,7 @@ function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
         </div>
         <div className="paybackSummary">
           <div>
-            <span>Investido nos frascos atuais</span>
+            <span>Investido {showSoldOut ? "nos frascos" : "nos frascos em estoque"}</span>
             <b>{brl(invested)}</b>
           </div>
           <div>
@@ -13248,59 +13279,55 @@ function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
         </div>
       </div>
       <div className="panel">
-        <div className="paybackControls">
-          <div className="segmented">
-            <button className={filter === "recovering" ? "active" : ""} onClick={() => setFilter("recovering")}>
-              Recuperando ({recoveringCount})
-            </button>
-            <button className={filter === "paid" ? "active" : ""} onClick={() => setFilter("paid")}>
-              Já se pagaram ({paidCount})
-            </button>
-            <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
-              Todos
-            </button>
-          </div>
-          <input
-            type="search"
-            placeholder="Buscar perfume"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label="Buscar perfume"
-          />
+        <div className="stockFilters insightFilters">
+          <label>
+            <Search />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar perfume ou marca" />
+          </label>
           <SysSelect
-            value={sort}
-            onChange={(event) => setSort(event.target.value as "closest" | "missing" | "name")}
-            aria-label="Ordenar frascos"
+            value={order}
+            onChange={(event) => setOrder(event.target.value as "unpaid" | "paid" | "missing" | "name")}
+            aria-label="Ordem dos frascos"
           >
-            <option value="closest">Mais perto de se pagar</option>
+            <option value="unpaid">Ainda não se pagaram primeiro</option>
+            <option value="paid">Já se pagaram primeiro</option>
             <option value="missing">Maior valor faltante</option>
             <option value="name">Nome do perfume</option>
           </SysSelect>
-          <label className="paybackOld">
-            <input type="checkbox" checked={includeOld} onChange={(event) => setIncludeOld(event.target.checked)} />
-            Incluir frascos anteriores
-          </label>
+          <button
+            type="button"
+            className={"stockApcFilter" + (showSoldOut ? " active" : "")}
+            onClick={() => setShowSoldOut((value) => !value)}
+            aria-pressed={showSoldOut}
+          >
+            {showSoldOut ? <Check /> : <PackageOpen />}
+            Mostrar esgotados ({soldOutCount})
+          </button>
         </div>
+        <p className="insightCount">
+          {scope.length} frasco(s) · {unpaidCount} ainda se pagando · {scope.length - unpaidCount} já se pagaram
+        </p>
         {!list.length ? (
           <p className="empty">Nenhum frasco nesta visão.</p>
         ) : (
           <div className="paybackList">
             {list.map((row) => {
-              const paid = row.revenue >= row.cost;
+              const paid = isPaid(row);
               const progress = Math.max(0, Math.min(100, (row.revenue / row.cost) * 100));
               return (
                 <div key={row.key} className={"paybackRow" + (paid ? " paid" : "")}>
                   <div className="paybackHead">
                     <b>
                       {row.product.brand} {row.product.name}
+                      {!inStock(row) ? <em className="insightTag muted">Esgotado</em> : null}
                     </b>
                     <small>
                       Frasco nº {row.bottleNumber}
                       {row.current ? " (atual)" : ""} · pago {brl(row.cost)}
-                      {row.costEstimated ? " (estimado pelo custo/ml)" : ""} · vendido {brl(row.revenue)} ·{" "}
-                      {row.current
-                        ? `${row.remainingMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml restantes`
-                        : "encerrado"}
+                      {row.costEstimated ? " (estimado pelo custo/ml)" : ""} · vendido {brl(row.revenue)}
+                      {inStock(row)
+                        ? ` · ${row.remainingMl.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ml restantes`
+                        : ""}
                     </small>
                   </div>
                   {paid ? (
@@ -13334,6 +13361,410 @@ function BottlePayback({ rows }: { rows: BottlePaybackRow[] }) {
           Valor pago: o da compra do frasco (total da compra dividido pelos frascos). Sem compra
           vinculada, é estimado pelos ml do frasco × custo por ml. Valor vendido: o total das vendas
           não canceladas, dividido entre os itens de cada venda pelo preço de cada item.
+        </small>
+      </div>
+    </div>
+  );
+}
+
+const normalizeSearch = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+
+const DAY_MS = 86_400_000;
+function daysSince(date?: string, reference = today()) {
+  if (!date) return undefined;
+  const from = Date.parse(`${date.slice(0, 10)}T00:00:00`);
+  const to = Date.parse(`${reference}T00:00:00`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return undefined;
+  return Math.max(0, Math.round((to - from) / DAY_MS));
+}
+function addDaysISO(days: number) {
+  const date = new Date(`${today()}T12:00:00`);
+  date.setDate(date.getDate() + Math.round(days));
+  return date.toISOString().slice(0, 10);
+}
+const shortDateBR = (value?: string) =>
+  value ? value.slice(0, 10).split("-").reverse().join("/") : "—";
+const formatInsightMl = (value: number) =>
+  `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ml`;
+
+/** Última venda e ml vendidos nos últimos 30/60/90 dias, por perfume. */
+function productMovement(d: D) {
+  const now = today();
+  const stats = new Map<number, { lastSale?: string; ml30: number; ml60: number; ml90: number }>();
+  d.sales.forEach((sale) => {
+    if (sale.status === "cancelled" || !sale.date) return;
+    const age = daysSince(sale.date, now);
+    sale.items.forEach((item) => {
+      const entry = stats.get(item.productId) || { ml30: 0, ml60: 0, ml90: 0 };
+      if (!entry.lastSale || sale.date > entry.lastSale) entry.lastSale = sale.date.slice(0, 10);
+      const ml = Number(item.ml) || 0;
+      if (age !== undefined && age < 30) entry.ml30 += ml;
+      if (age !== undefined && age < 60) entry.ml60 += ml;
+      if (age !== undefined && age < 90) entry.ml90 += ml;
+      stats.set(item.productId, entry);
+    });
+  });
+  return stats;
+}
+
+/** Data em que o frasco atual entrou (data da compra vinculada), quando houver. */
+function currentBottleStart(product: P, d: D) {
+  const number = product.bottleNumber || 1;
+  const entry = product.bottleHistory?.find((item) => item.number === number);
+  const purchase =
+    (entry?.purchaseId ? d.purchases.find((item) => item.id === entry.purchaseId) : undefined) ||
+    d.purchases.find(
+      (item) =>
+        (item.productId === product.id || item.perfumeProductId === product.id) &&
+        (item.bottleNumbers || []).includes(number),
+    );
+  return purchase?.date?.slice(0, 10);
+}
+
+type IdleRow = {
+  product: P;
+  ml: number;
+  value: number;
+  lastSale?: string;
+  bottleStart?: string;
+  idleDays: number;
+  ml90: number;
+  turnover: number;
+};
+
+function stockIdleRows(d: D) {
+  const movement = productMovement(d);
+  return d.products
+    .filter((product) => product.stock > 0)
+    .map<IdleRow>((product) => {
+      const stats = movement.get(product.id);
+      const bottleStart = currentBottleStart(product, d);
+      // Frasco recomprado depois da última venda: o dinheiro está parado desde a compra.
+      const reference =
+        stats?.lastSale && bottleStart ? (bottleStart > stats.lastSale ? bottleStart : stats.lastSale) : stats?.lastSale || bottleStart;
+      const ml = Math.max(0, product.stock);
+      return {
+        product,
+        ml,
+        value: ml * product.cost,
+        lastSale: stats?.lastSale,
+        bottleStart,
+        idleDays: daysSince(reference) ?? Number.POSITIVE_INFINITY,
+        ml90: stats?.ml90 || 0,
+        turnover: ml > 0 ? (stats?.ml90 || 0) / ml : 0,
+      };
+    });
+}
+
+function StockIdle({ rows }: { rows: IdleRow[] }) {
+  const [threshold, setThreshold] = useState<0 | 30 | 60 | 90>(30);
+  const [order, setOrder] = useState<"value" | "days" | "turnover">("value");
+  const [query, setQuery] = useState("");
+  const bucket = (days: number) => rows.filter((row) => row.idleDays >= days);
+  const sum = (list: IdleRow[]) => list.reduce((total, row) => total + row.value, 0);
+  const totalValue = sum(rows);
+  const totalMl = rows.reduce((total, row) => total + row.ml, 0);
+  const totalSold90 = rows.reduce((total, row) => total + row.ml90, 0);
+  const search = normalizeSearch(query);
+  const list = rows
+    .filter((row) => row.idleDays >= threshold)
+    .filter((row) => !search || normalizeSearch(`${row.product.brand} ${row.product.name}`).includes(search))
+    .sort((a, b) =>
+      order === "days"
+        ? b.idleDays - a.idleDays || b.value - a.value
+        : order === "turnover"
+          ? a.turnover - b.turnover || b.value - a.value
+          : b.value - a.value,
+    );
+  const idleLabel = (row: IdleRow) => {
+    if (!Number.isFinite(row.idleDays)) return "Sem venda registrada";
+    if (row.lastSale && (!row.bottleStart || row.lastSale >= row.bottleStart))
+      return `Última venda em ${shortDateBR(row.lastSale)} · há ${row.idleDays} dia(s)`;
+    if (row.bottleStart)
+      return `${row.lastSale ? "Sem venda" : "Nunca vendido"} desde o frasco atual (${shortDateBR(row.bottleStart)}) · ${row.idleDays} dia(s)`;
+    return `Há ${row.idleDays} dia(s)`;
+  };
+  const tone = (days: number) => (days >= 90 ? "danger" : days >= 60 ? "warn" : days >= 30 ? "gold" : "ok");
+  return (
+    <div className="insightPage">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Giro de estoque</span>
+            <h2>Estoque parado</h2>
+            <p>
+              Perfumes sem venda há 30, 60 ou 90 dias e quanto dinheiro está preso neles. Ajuda a
+              decidir promoção ou não recompra.
+            </p>
+          </div>
+          <Clock3 />
+        </div>
+        <div className="insightCards">
+          {([30, 60, 90] as const).map((days) => {
+            const list = bucket(days);
+            return (
+              <button
+                key={days}
+                type="button"
+                className={"insightCard tone-" + tone(days) + (threshold === days ? " active" : "")}
+                onClick={() => setThreshold(days)}
+              >
+                <span>Sem venda há {days}+ dias</span>
+                <b>{brl(sum(list))}</b>
+                <small>
+                  {list.length} perfume(s) · {totalValue ? ((sum(list) / totalValue) * 100).toFixed(0) : 0}% do estoque
+                </small>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={"insightCard tone-ok" + (threshold === 0 ? " active" : "")}
+            onClick={() => setThreshold(0)}
+          >
+            <span>Giro do estoque (90 dias)</span>
+            <b>{totalMl ? (totalSold90 / totalMl).toFixed(2).replace(".", ",") : "0"}x</b>
+            <small>
+              {formatInsightMl(totalSold90)} vendidos para {formatInsightMl(totalMl)} em estoque · ver todos
+            </small>
+          </button>
+        </div>
+      </div>
+      <div className="panel">
+        <div className="stockFilters insightFilters">
+          <label>
+            <Search />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar perfume ou marca" />
+          </label>
+          <SysSelect
+            value={order}
+            onChange={(event) => setOrder(event.target.value as "value" | "days" | "turnover")}
+            aria-label="Ordem dos perfumes"
+          >
+            <option value="value">Mais dinheiro parado</option>
+            <option value="days">Mais tempo sem venda</option>
+            <option value="turnover">Menor giro</option>
+          </SysSelect>
+        </div>
+        <p className="insightCount">
+          {threshold ? `Sem venda há ${threshold}+ dias` : "Todos os perfumes em estoque"} ·{" "}
+          {list.length} perfume(s) · {brl(sum(list))} parados
+        </p>
+        {!list.length ? (
+          <p className="empty">Nenhum perfume nesta faixa. Bom sinal!</p>
+        ) : (
+          <div className="insightList">
+            {list.map((row) => (
+              <div key={row.product.id} className="insightRow">
+                <div className="insightRowMain">
+                  <b>
+                    {row.product.brand} {row.product.name}
+                    <em className={"insightTag " + tone(Number.isFinite(row.idleDays) ? row.idleDays : 999)}>
+                      {Number.isFinite(row.idleDays) ? `${row.idleDays} dias` : "sem venda"}
+                    </em>
+                  </b>
+                  <small>{idleLabel(row)}</small>
+                </div>
+                <div className="insightRowStat">
+                  <span>Em estoque</span>
+                  <b>{formatInsightMl(row.ml)}</b>
+                </div>
+                <div className="insightRowStat">
+                  <span>Vendidos em 90 dias</span>
+                  <b>{formatInsightMl(row.ml90)}</b>
+                  <small>giro {row.turnover.toFixed(2).replace(".", ",")}x</small>
+                </div>
+                <div className="insightRowStat strong">
+                  <span>Dinheiro parado</span>
+                  <b>{brl(row.value)}</b>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <small className="paybackNote">
+          Dias parado: desde a última venda do perfume; se o frasco atual foi comprado depois dela,
+          desde a compra do frasco. Giro: ml vendidos nos últimos 90 dias ÷ ml em estoque hoje.
+          Dinheiro parado: ml em estoque × custo por ml.
+        </small>
+      </div>
+    </div>
+  );
+}
+
+type RestockRow = {
+  product: P;
+  ml: number;
+  soldMl: number;
+  perDay: number;
+  daysLeft: number;
+  endDate?: string;
+};
+
+function restockRows(d: D, windowDays: 30 | 60 | 90) {
+  const movement = productMovement(d);
+  return d.products
+    .filter((product) => {
+      const sold = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
+      return product.stock > 0 || sold > 0;
+    })
+    .map<RestockRow>((product) => {
+      const soldMl = movement.get(product.id)?.[`ml${windowDays}` as "ml30" | "ml60" | "ml90"] || 0;
+      const ml = Math.max(0, product.stock);
+      const perDay = soldMl / windowDays;
+      const daysLeft = ml <= 0 ? 0 : perDay > 0 ? ml / perDay : Number.POSITIVE_INFINITY;
+      return {
+        product,
+        ml,
+        soldMl,
+        perDay,
+        daysLeft,
+        endDate: Number.isFinite(daysLeft) && ml > 0 ? addDaysISO(daysLeft) : undefined,
+      };
+    });
+}
+
+function RestockForecast({ d }: { d: D }) {
+  const [windowDays, setWindowDays] = useState<30 | 60 | 90>(60);
+  const [filter, setFilter] = useState<"all" | "15" | "30" | "soldout" | "still">("all");
+  const [query, setQuery] = useState("");
+  const rows = useMemo(() => restockRows(d, windowDays), [d, windowDays]);
+  const soldOut = rows.filter((row) => row.ml <= 0);
+  const inStock = rows.filter((row) => row.ml > 0);
+  const within = (days: number) => inStock.filter((row) => row.daysLeft <= days);
+  const still = inStock.filter((row) => !Number.isFinite(row.daysLeft));
+  const search = normalizeSearch(query);
+  const scope =
+    filter === "15" ? within(15) : filter === "30" ? within(30) : filter === "soldout" ? soldOut : filter === "still" ? still : inStock;
+  const list = scope
+    .filter((row) => !search || normalizeSearch(`${row.product.brand} ${row.product.name}`).includes(search))
+    .sort((a, b) =>
+      filter === "soldout" ? b.perDay - a.perDay : a.daysLeft - b.daysLeft || b.perDay - a.perDay,
+    );
+  const status = (row: RestockRow) =>
+    row.ml <= 0
+      ? { tone: "danger", label: "Esgotado" }
+      : !Number.isFinite(row.daysLeft)
+        ? { tone: "muted", label: "Sem vendas no período" }
+        : row.daysLeft <= 15
+          ? { tone: "danger", label: "Repor agora" }
+          : row.daysLeft <= 30
+            ? { tone: "warn", label: "Planejar compra" }
+            : { tone: "ok", label: "Tranquilo" };
+  const perMonth = (row: RestockRow) => formatInsightMl(row.perDay * 30);
+  const chips: { id: typeof filter; label: string; count: number; tone: string }[] = [
+    { id: "15", label: "Acabam em até 15 dias", count: within(15).length, tone: "danger" },
+    { id: "30", label: "Acabam em até 30 dias", count: within(30).length, tone: "warn" },
+    { id: "soldout", label: "Esgotados com saída", count: soldOut.length, tone: "gold" },
+    { id: "still", label: "Sem vendas no período", count: still.length, tone: "ok" },
+  ];
+  return (
+    <div className="insightPage">
+      <div className="panel">
+        <div className="panelHeading">
+          <div>
+            <span className="eyebrow">Planejamento de compra</span>
+            <h2>Previsão de reposição</h2>
+            <p>
+              Pelo ritmo de venda de cada perfume, em quantos dias o frasco acaba. Ajuda a planejar a
+              próxima compra.
+            </p>
+          </div>
+          <CalendarDays />
+        </div>
+        <div className="insightCards">
+          {chips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              className={"insightCard tone-" + chip.tone + (filter === chip.id ? " active" : "")}
+              onClick={() => setFilter(filter === chip.id ? "all" : chip.id)}
+            >
+              <span>{chip.label}</span>
+              <b>{chip.count}</b>
+              <small>{filter === chip.id ? "Clique para ver todos" : "perfume(s)"}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="panel">
+        <div className="stockFilters insightFilters">
+          <label>
+            <Search />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar perfume ou marca" />
+          </label>
+          <SysSelect
+            value={String(windowDays)}
+            onChange={(event) => setWindowDays(Number(event.target.value) as 30 | 60 | 90)}
+            aria-label="Base do ritmo de venda"
+          >
+            <option value="30">Ritmo dos últimos 30 dias</option>
+            <option value="60">Ritmo dos últimos 60 dias</option>
+            <option value="90">Ritmo dos últimos 90 dias</option>
+          </SysSelect>
+          {filter !== "all" ? (
+            <button type="button" className="stockApcFilter active" onClick={() => setFilter("all")}>
+              <X /> Limpar filtro
+            </button>
+          ) : null}
+        </div>
+        <p className="insightCount">
+          {filter === "all" ? "Perfumes em estoque" : chips.find((chip) => chip.id === filter)?.label} ·{" "}
+          {list.length} perfume(s)
+        </p>
+        {!list.length ? (
+          <p className="empty">Nenhum perfume nesta visão.</p>
+        ) : (
+          <div className="insightList">
+            {list.map((row) => {
+              const info = status(row);
+              const cover = Number.isFinite(row.daysLeft) ? Math.min(100, (row.daysLeft / 90) * 100) : 100;
+              return (
+                <div key={row.product.id} className="insightRow">
+                  <div className="insightRowMain">
+                    <b>
+                      {row.product.brand} {row.product.name}
+                      <em className={"insightTag " + info.tone}>{info.label}</em>
+                    </b>
+                    <small>
+                      Frasco nº {row.product.bottleNumber || 1} · vende ~{perMonth(row)} por mês (
+                      {formatInsightMl(row.soldMl)} em {windowDays} dias)
+                    </small>
+                    {row.ml > 0 ? (
+                      <div className={"restockTrack " + info.tone}>
+                        <i style={{ width: `${Math.max(3, cover)}%` }} />
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="insightRowStat">
+                    <span>Em estoque</span>
+                    <b>{formatInsightMl(row.ml)}</b>
+                  </div>
+                  <div className="insightRowStat strong">
+                    <span>{row.ml > 0 ? "Acaba em" : "Reposição"}</span>
+                    <b>
+                      {row.ml <= 0
+                        ? "Já esgotou"
+                        : Number.isFinite(row.daysLeft)
+                          ? `~${Math.max(1, Math.round(row.daysLeft))} dia(s)`
+                          : "Sem previsão"}
+                    </b>
+                    {row.endDate ? <small>por volta de {shortDateBR(row.endDate)}</small> : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <small className="paybackNote">
+          Ritmo: ml vendidos (vendas não canceladas, incluindo brindes) no período escolhido ÷ dias
+          do período. Previsão: ml em estoque ÷ ritmo diário. A barra mostra a cobertura em relação
+          a 90 dias.
         </small>
       </div>
     </div>
