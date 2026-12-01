@@ -5188,7 +5188,7 @@ function Dash({ d, set }: { d: D; set: any }) {
                 <small>VISÃO GERAL</small>
                 <h2>Editar relatório de estoque</h2>
                 <p>
-                  Marque os insumos que aparecem no dashboard e corrija a quantidade de cada um
+                  Marque os insumos que aparecem no dashboard e, se precisar, corrija a quantidade
                   com a contagem física.
                 </p>
               </div>
@@ -5222,11 +5222,9 @@ function Dash({ d, set }: { d: D; set: any }) {
                       />
                       <span>
                         <b>{supply.name}</b>
-                        <small>
-                          {changed
-                            ? `era ${formatSupplyQty(supplyOnHand(supply))} ${supply.unit}`
-                            : "Mostrar no dashboard"}
-                        </small>
+                        {changed ? (
+                          <small>era {formatSupplyQty(supplyOnHand(supply))} {supply.unit}</small>
+                        ) : null}
                       </span>
                     </label>
                     <div className="dashboardStockQty">

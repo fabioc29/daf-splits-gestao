@@ -17689,3 +17689,63 @@ select.sysInvalid {
     flex-wrap: wrap;
   }
 }
+
+/* Editor do relatório de insumos: cartões compactos e legíveis (sobrepõe o estilo antigo dos labels) */
+.dashboardStockEditor {
+  width: min(760px, calc(100vw - 30px)) !important;
+  max-height: calc(100vh - 24px) !important;
+  display: grid;
+  gap: 14px;
+}
+.dashboardStockEditor .dashboardStockEditorList {
+  gap: 8px !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem {
+  min-height: 0 !important;
+  padding: 8px 10px 8px 12px !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label {
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text) !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label b {
+  color: var(--text) !important;
+  font-size: 13px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label small {
+  color: var(--gold) !important;
+  font-size: 11px !important;
+}
+.dashboardStockEditorList .dashboardStockEditorItem label input[type="checkbox"] {
+  width: 18px !important;
+  height: 18px !important;
+  flex: 0 0 18px !important;
+  accent-color: var(--gold);
+}
+.dashboardStockEditorList .dashboardStockQty input {
+  width: 76px !important;
+  height: 36px !important;
+  flex: 0 0 auto !important;
+  color: var(--text) !important;
+}
+.dashboardStockEditorList .dashboardStockQty small {
+  min-width: 0;
+  color: var(--muted) !important;
+}
+.dashboardStockEditor footer {
+  margin-top: 0 !important;
+}
+:root[data-theme="light"] .dashboardStockEditorList .dashboardStockEditorItem {
+  background: var(--panel-2);
+}
+:root[data-theme="light"] .dashboardStockEditorList .dashboardStockEditorItem.selected {
+  background: var(--accent-soft);
+}
