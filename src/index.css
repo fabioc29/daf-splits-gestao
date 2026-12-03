@@ -17749,3 +17749,353 @@ select.sysInvalid {
 :root[data-theme="light"] .dashboardStockEditorList .dashboardStockEditorItem.selected {
   background: var(--accent-soft);
 }
+
+/* Saúde da empresa: cinco faixas (Crítico, Ruim, Moderado, Bom, Ótimo) */
+.healthGaugeZone {
+  fill: none;
+  stroke-width: 28;
+  stroke-linecap: butt;
+}
+.healthGaugeZone.zone-critical { stroke: #ff0000; }
+.healthGaugeZone.zone-bad { stroke: var(--health-critical, #e34b57); }
+.healthGaugeZone.zone-moderate { stroke: var(--health-moderate, #e7ad2f); }
+.healthGaugeZone.zone-good { stroke: var(--health-healthy, #2fac7a); }
+.healthGaugeZone.zone-great { stroke: #02ba27; }
+.zone-text-critical span, em.zone-text-critical { color: #ff0000 !important; }
+.zone-text-bad span, em.zone-text-bad { color: var(--health-critical, #e34b57) !important; }
+.zone-text-moderate span, em.zone-text-moderate { color: var(--health-moderate, #e7ad2f) !important; }
+.zone-text-good span, em.zone-text-good { color: var(--health-healthy, #2fac7a) !important; }
+.zone-text-great span, em.zone-text-great { color: #02ba27 !important; }
+.healthFactors {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.healthFactorsToggle {
+  justify-self: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.healthFactors ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.healthFactors li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.healthFactors li span {
+  display: grid;
+  gap: 2px;
+}
+.healthFactors li b {
+  font-size: 12px;
+}
+.healthFactors li small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.healthFactors li em {
+  font-style: normal;
+  font-weight: 900;
+  font-size: 15px;
+}
+
+/* Venda de perfume lacrado */
+.overlay form.sealedResaleDialog {
+  width: min(720px, 100%) !important;
+}
+.sealedResaleDialog header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sealedResaleDialog header small {
+  color: var(--muted);
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.sealedNewClient {
+  display: grid;
+  gap: 6px;
+}
+.sealedNewClient .linkButton {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sealedProfitField input {
+  border-color: color-mix(in srgb, var(--success) 60%, transparent) !important;
+  color: var(--success) !important;
+  font-weight: 800;
+}
+.sealedResaleTag {
+  color: var(--gold) !important;
+  font-weight: 700;
+}
+.saleTypeOptions {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+@media (max-width: 720px) {
+  .saleTypeOptions {
+    grid-template-columns: 1fr !important;
+  }
+}
+.overlay > .systemDialog.saleTypeChooser {
+  width: min(780px, calc(100vw - 32px));
+}
+
+/* Chegada de perfume: numeração do frasco */
+.arrivalBottleField {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+}
+.arrivalBottleField span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.arrivalBottleField input {
+  width: 110px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  font-weight: 800;
+}
+.arrivalBottleField input:focus-visible {
+  outline: none !important;
+  border-color: var(--gold);
+}
+.arrivalBottleField small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* ─── Perfume lacrado: formulário no padrão escuro do sistema ─────────────── */
+.overlay form.sealedResaleDialog {
+  width: min(780px, 100%) !important;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: grid !important;
+  gap: 16px !important;
+}
+.sealedResaleDialog header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.sealedResaleDialog header h2 {
+  margin: 2px 0 0;
+}
+.sealedResaleDialog .sealedClose {
+  display: grid !important;
+  place-items: center;
+  width: 42px !important;
+  height: 42px !important;
+  flex: 0 0 42px;
+  padding: 0 !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--panel-2) !important;
+  color: var(--text) !important;
+}
+.sealedGrid {
+  display: grid;
+  gap: 14px;
+}
+.sealedGrid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sealedResaleDialog label {
+  display: grid !important;
+  gap: 6px !important;
+  margin: 0 !important;
+  min-width: 0;
+}
+.sealedResaleDialog label > span {
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+}
+.sealedResaleDialog label > small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.sealedResaleDialog input:not([type="checkbox"]) {
+  width: 100% !important;
+  height: 44px !important;
+  padding: 0 12px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 11px !important;
+  background: var(--input, var(--panel-2)) !important;
+  color: var(--text) !important;
+  font-size: 14px !important;
+}
+.sealedResaleDialog input:focus-visible {
+  outline: none !important;
+  border-color: var(--gold) !important;
+}
+.sealedResaleDialog input::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+/* Seletor de cliente escuro dentro deste formulário */
+.sealedClientPicker .saleClientSelectorButton {
+  background: var(--input, var(--panel-2)) !important;
+  border: 1px solid var(--line) !important;
+  color: var(--text) !important;
+  box-shadow: none !important;
+}
+.sealedClientPicker .saleClientSelectorButton *,
+.sealedClientPicker .saleClientSelectorButton strong,
+.sealedClientPicker .saleClientSelectorButton b {
+  color: var(--text) !important;
+}
+.sealedClientPicker .saleClientSelectorButton small {
+  color: var(--muted) !important;
+}
+.sealedClientPicker .saleClientSelectorLabel {
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+}
+.sealedNewClient {
+  display: grid;
+  gap: 6px;
+}
+.sealedLink {
+  justify-self: start;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  color: var(--gold) !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sealedLines {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel-2) 60%, transparent);
+}
+.sealedLinesHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sealedLinesHead span {
+  font-weight: 800;
+  font-size: 14px;
+}
+.sealedLinesHead small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.sealedLine {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) 70px minmax(0, 1fr) minmax(0, 1.2fr) 44px;
+  align-items: end;
+  gap: 10px;
+}
+.sealedResaleDialog .sealedRemove {
+  display: grid !important;
+  place-items: center;
+  width: 44px !important;
+  height: 44px !important;
+  padding: 0 !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 11px !important;
+  background: var(--panel-2) !important;
+  color: var(--danger) !important;
+}
+.sealedResaleDialog .sealedRemove:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.sealedResaleDialog .sealedRemove svg {
+  width: 17px;
+  height: 17px;
+}
+.sealedResaleDialog .sealedAddLine {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 14px !important;
+  border: 1px dashed color-mix(in srgb, var(--gold) 70%, transparent) !important;
+  border-radius: 11px !important;
+  background: transparent !important;
+  color: var(--gold) !important;
+  font-weight: 800 !important;
+}
+.sealedResaleDialog .sealedAddLine svg {
+  width: 17px;
+  height: 17px;
+}
+.sealedResaleDialog .sealedProfitField input {
+  border-color: color-mix(in srgb, var(--success) 60%, transparent) !important;
+  color: var(--success) !important;
+  font-weight: 800 !important;
+}
+.sealedResaleDialog .sealedFooter {
+  display: flex !important;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px !important;
+}
+.sealedResaleDialog .sealedFooter button {
+  min-height: 46px;
+  padding: 0 22px !important;
+  border-radius: 12px !important;
+  font-weight: 800 !important;
+}
+.sealedResaleDialog .sealedFooter .sealedCancel {
+  border: 1px solid var(--line) !important;
+  background: var(--panel-2) !important;
+  color: var(--text) !important;
+}
+@media (max-width: 700px) {
+  .sealedGrid.two {
+    grid-template-columns: 1fr;
+  }
+  .sealedLine {
+    grid-template-columns: minmax(0, 1fr) 70px;
+  }
+  .sealedLinePerfume {
+    grid-column: 1 / -1;
+  }
+}

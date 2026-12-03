@@ -233,6 +233,17 @@ type V = SourceIdentity & {
   crmRequestId?: string;
   /** Motivo do desconto informado ao lançar a venda (opcional). */
   discountReason?: string;
+  /** Revenda de perfume lacrado: o total da venda é só o lucro da operação. */
+  sealedResale?: {
+    /** Perfumes do pedido (vários lacrados no mesmo pedido). */
+    lines?: { perfume: string; qty: number; salePrice?: number; cost?: number }[];
+    /** Resumo dos perfumes (e formato antigo, de um perfume só). */
+    perfume: string;
+    qty: number;
+    supplier?: string;
+    salePrice?: number;
+    cost?: number;
+  };
   /** Pagamentos registrados pela baixa em Vendas a receber. */
   paymentHistory?: { date: string; amount: number; recordedAt?: string }[];
 };
@@ -754,6 +765,8 @@ function receivePerfumePurchase(
   state: D,
   purchaseId: number,
   receivedAt = today(),
+  /** Número do primeiro frasco desta compra (ex.: frasco 1 vendido no sistema antigo). */
+  firstBottleNumber?: number,
 ): D {
   const purchase = state.purchases.find((item) => item.id === purchaseId);
   if (
@@ -782,7 +795,10 @@ function receivePerfumePurchase(
     chosen && perfumeIdentity(chosen.brand, chosen.name) === perfumeIdentity(brand, name)
       ? chosen
       : perfumeTargetRecord(matchingProducts);
-  const startingBottleNumber = highestBottleNumber(matchingProducts);
+  const startingBottleNumber = Math.max(
+    highestBottleNumber(matchingProducts),
+    Math.max(1, Math.round(Number(firstBottleNumber) || 0)) - 1,
+  );
   const bottleNumbers = Array.from(
     { length: qty },
     (_, index) => startingBottleNumber + index + 1,
@@ -1068,8 +1084,9 @@ const REGION_STATE_COLORS = [
 const isMarketplaceSale = (sale: V) =>
   sale.channel === "marketplace" || Boolean(sale.marketplace);
 const isHistoricalSale = (sale: V) =>
-  Boolean(sale.historical) ||
-  (!isMarketplaceSale(sale) && (sale.items || []).length === 0);
+  !sale.sealedResale &&
+  (Boolean(sale.historical) ||
+    (!isMarketplaceSale(sale) && (sale.items || []).length === 0));
 const isInstallmentSale = (sale: V) =>
   sale.payment === "À prazo" ||
   Boolean(sale.dueDate) ||
@@ -1486,10 +1503,16 @@ function System({ session }: { session: Session }) {
     [toast, setToast] = useState("");
   const modalRef = useRef(modal); modalRef.current = modal;
   const [saleTypeChooserOpen, setSaleTypeChooserOpen] = useState(false);
-  const [stockMenuOpen, setStockMenuOpen] = useState(false);
-  const [registrationsMenuOpen, setRegistrationsMenuOpen] = useState(false);
-  const [financeMenuOpen, setFinanceMenuOpen] = useState(false);
-  const [shippingMenuOpen, setShippingMenuOpen] = useState(false);
+  // Só um submenu aberto por vez: abrir outro fecha o que estava aberto.
+  const [openNavGroup, setOpenNavGroup] = useState<
+    "stock" | "registrations" | "finance" | "shipping" | null
+  >(null);
+  const toggleNavGroup = (group: "stock" | "registrations" | "finance" | "shipping") =>
+    setOpenNavGroup((current) => (current === group ? null : group));
+  const stockMenuOpen = openNavGroup === "stock";
+  const registrationsMenuOpen = openNavGroup === "registrations";
+  const financeMenuOpen = openNavGroup === "finance";
+  const shippingMenuOpen = openNavGroup === "shipping";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [localUi, setLocalUi] = useState<LocalUiSettings>(() =>
     readLocalUiSettings(),
@@ -1571,6 +1594,12 @@ function System({ session }: { session: Session }) {
   // Pedidos do CRM: undefined = carregando; null = migração ainda não aplicada no banco.
   const [crmOrders, setCrmOrders] = useState<CrmOrdersSnapshot | null | undefined>(undefined);
   const [clientInsightsOpen, setClientInsightsOpen] = useState(false);
+  const [sealedResale, setSealedResale] = useState<{ id?: number } | null>(null);
+  // Vendas de perfume lacrado abrem o próprio formulário (sem itens de decante).
+  const editSale = (id: number) =>
+    data.sales.find((sale) => sale.id === id)?.sealedResale
+      ? setSealedResale({ id })
+      : setModal({ type: "sale", id });
   const crmOrdersMissing = useRef(false);
   async function refreshCrmOrders() {
     try {
@@ -1930,7 +1959,7 @@ const action =
                 <div className="stockNavGroup" key={id}>
                   <button
                     className={stockSectionActive ? "on stockParent" : "stockParent"}
-                    onClick={() => setStockMenuOpen((open) => !open)}
+                    onClick={() => toggleNavGroup("stock")}
                     aria-expanded={stockMenuOpen}
                   >
                     <Icon />
@@ -1973,7 +2002,7 @@ const action =
                       registrationsSectionActive ? "on stockParent" : "stockParent"
                     }
                     onClick={() =>
-                      setRegistrationsMenuOpen((open) => !open)
+                      toggleNavGroup("registrations")
                     }
                     aria-expanded={registrationsMenuOpen}
                   >
@@ -2025,7 +2054,7 @@ const action =
                     className={
                       shippingSectionActive ? "on stockParent" : "stockParent"
                     }
-                    onClick={() => setShippingMenuOpen((open) => !open)}
+                    onClick={() => toggleNavGroup("shipping")}
                     aria-expanded={shippingMenuOpen}
                   >
                     <Icon />
@@ -2076,7 +2105,7 @@ const action =
                 <div className="stockNavGroup financeNavGroup" key={id}>
                   <button
                     className={financeSectionActive ? "on stockParent" : "stockParent"}
-                    onClick={() => setFinanceMenuOpen((open) => !open)}
+                    onClick={() => toggleNavGroup("finance")}
                     aria-expanded={financeMenuOpen}
                   >
                     <Icon />
@@ -2274,6 +2303,15 @@ const action =
             ) : null}
           </div>
         </header>
+        {sealedResale ? (
+          <SealedResaleDialog
+            d={data}
+            set={setData}
+            saleId={sealedResale.id}
+            close={() => setSealedResale(null)}
+            notify={notify}
+          />
+        ) : null}
         {clientInsightsOpen ? (
           <ClientInsightsDialog d={data} close={() => setClientInsightsOpen(false)} />
         ) : null}
@@ -2296,7 +2334,7 @@ const action =
               <header>
                 <div>
                   <h2 id="sale-type-chooser-title">Novo lançamento</h2>
-                  <p>Esta venda é direta ou veio de um marketplace?</p>
+                  <p>Que tipo de venda você quer lançar?</p>
                 </div>
                 <button
                   type="button"
@@ -2330,6 +2368,17 @@ const action =
                   <b>Venda de marketplace</b>
                   <small>Pedido do TikTok Shop ou da Shopee, com taxa e repasse da plataforma.</small>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleTypeChooserOpen(false);
+                    setSealedResale({});
+                  }}
+                >
+                  <PackageOpen />
+                  <b>Perfume lacrado</b>
+                  <small>Revenda de perfume do fornecedor parceiro. Lança só o lucro da operação.</small>
+                </button>
               </div>
             </div>
           </div>
@@ -2353,7 +2402,7 @@ const action =
           ) : page === "sales" ? (
             <Sales
               d={data}
-              edit={(id) => setModal({ type: "sale", id })}
+              edit={editSale}
               set={setData}
               notify={notify}
             />
@@ -2367,7 +2416,7 @@ const action =
             <Receivables
               d={data}
               set={setData}
-              edit={(id) => setModal({ type: "sale", id })}
+              edit={editSale}
               notify={notify}
             />
           ) : page === "payables" ? (
@@ -2916,8 +2965,8 @@ function normalizeData(stored: any): D {
         Number(s.shippingCost || 0) > 0 ? "daf" : s.shippingPaidBy || "client",
       accumulatingDecants: Boolean(s.accumulatingDecants),
       historical:
-        Boolean(s.historical) ||
-        (!marketplaceSale && (s.items || []).length === 0),
+        !s.sealedResale &&
+        (Boolean(s.historical) || (!marketplaceSale && (s.items || []).length === 0)),
       items: (s.items || []).map((item: L) => {
         const alias = productAliases.get(item.productId);
         const oldBottleNumber = item.bottleNumber
@@ -3961,184 +4010,236 @@ function PeriodSelector({
   );
 }
 
-function HealthGauge({
-  gross,
-  previousGross,
-  paid,
-  perfumeCost,
-  suppliesCost,
-  freightCost,
-  marketplaceFees,
-  otherExpenses,
-  purchases,
-}: {
-  gross: number;
-  previousGross: number;
-  paid: number;
-  perfumeCost: number;
-  suppliesCost: number;
-  freightCost: number;
-  marketplaceFees: number;
-  otherExpenses: number;
-  purchases: number;
-}) {
-  const operatingCosts =
-    perfumeCost + suppliesCost + freightCost + marketplaceFees + otherExpenses;
-  const operatingResult = gross - operatingCosts;
-  const margin = gross ? (operatingResult / gross) * 100 : 0;
-  const cashGeneration =
-    paid - purchases - freightCost - marketplaceFees - otherExpenses;
-  const cashRatio = gross ? (cashGeneration / gross) * 100 : -100;
-  const receivedRatio = gross ? (paid / gross) * 100 : 0;
-  const expenseRatio = gross
-    ? (operatingCosts / gross) * 100
-    : 100;
+type HealthFactor = { key: string; label: string; score: number; weight: number; detail: string };
 
-  const revenueRatio =
-    previousGross > 0 ? gross / previousGross : gross > 0 ? 1.1 : 0;
-  const revenueScore =
-    revenueRatio >= 1.1
-      ? 100
-      : revenueRatio >= 0.95
-        ? 85
-        : revenueRatio >= 0.8
-          ? 65
-          : revenueRatio >= 0.65
-            ? 45
-            : revenueRatio >= 0.5
-              ? 25
-              : 0;
-  const marginScore =
-    margin >= 25
-      ? 100
-      : margin >= 18
-        ? 80
-        : margin >= 10
-          ? 60
-          : margin >= 5
-            ? 40
-            : margin >= 0
-              ? 20
-              : 0;
-  const cashScore =
-    cashRatio >= 15
-      ? 100
-      : cashRatio >= 5
-        ? 70
-        : cashRatio >= 0
-          ? 50
-          : cashRatio >= -10
-            ? 25
-            : 0;
-  const receivedScore =
-    receivedRatio >= 90
-      ? 100
-      : receivedRatio >= 75
-        ? 75
-        : receivedRatio >= 60
-          ? 50
-          : receivedRatio >= 40
-            ? 25
-            : 0;
-  const efficiencyScore =
-    expenseRatio <= 45
-      ? 100
-      : expenseRatio <= 60
-        ? 75
-        : expenseRatio <= 75
-          ? 50
-          : expenseRatio <= 90
-            ? 25
-            : 0;
-
-  let score = gross
-    ? Math.round(
-        revenueScore * 0.45 +
-          marginScore * 0.25 +
-          cashScore * 0.05 +
-          receivedScore * 0.1 +
-          efficiencyScore * 0.15,
-      )
-    : 0;
-
-  // Travas de realidade: um mês muito abaixo não pode ficar "verde"
-  // só porque poucas vendas tiveram margem elevada.
-  if (previousGross > 0) {
-    if (revenueRatio < 0.5) score = Math.min(score, 39);
-    else if (revenueRatio < 0.6) score = Math.min(score, 49);
-    else if (revenueRatio < 0.7) score = Math.min(score, 59);
+/** Interpola uma nota (0–100) a partir de pontos (valor → nota), em ordem crescente de valor. */
+function scoreFromPoints(value: number, points: [number, number][]) {
+  if (!Number.isFinite(value)) return 0;
+  if (value <= points[0][0]) return points[0][1];
+  for (let index = 1; index < points.length; index++) {
+    const [x1, y1] = points[index];
+    const [x0, y0] = points[index - 1];
+    if (value <= x1) return y0 + ((value - x0) / (x1 - x0)) * (y1 - y0);
   }
-  if (operatingResult < 0) score = Math.min(score, 45);
+  return points[points.length - 1][1];
+}
 
-  const status =
-    !gross
-      ? "Sem dados"
-      : score <= 39
-        ? "Crítico"
-        : score <= 69
-          ? "Moderado"
-          : "Saudável";
-  const needleRotation =
-    score <= 39
-      ? (score / 39) * 60
-      : score <= 69
-        ? 60 + ((score - 40) / 29) * 60
-        : 120 + ((score - 70) / 30) * 60;
-  const safeNeedleRotation = Math.max(0, Math.min(180, needleRotation));
+const HEALTH_ZONES = [
+  { max: 19, key: "critical", label: "Crítico" },
+  { max: 39, key: "bad", label: "Ruim" },
+  { max: 59, key: "moderate", label: "Moderado" },
+  { max: 79, key: "good", label: "Bom" },
+  { max: 100, key: "great", label: "Ótimo" },
+] as const;
 
+/**
+ * Saúde da empresa no período, comparada com todo o histórico (todos os meses
+ * fechados anteriores ao período), e não só com o mês anterior.
+ */
+function companyHealth(d: D, rangeStart: string, rangeEnd: string, metrics: PeriodMetrics) {
+  const now = today();
+  const effectiveEnd = rangeEnd > now ? now : rangeEnd;
+  const days = Math.max(1, (daysSince(rangeStart, effectiveEnd) ?? 0) + 1);
+  const dailyRevenue = metrics.gross / days;
+  const dailyOrders = metrics.orders / days;
+
+  // Meses fechados antes do período (até 24), com vendas.
+  const firstSale = d.sales
+    .filter((sale) => sale.status !== "cancelled" && !isHistoricalSale(sale) && sale.date)
+    .map((sale) => sale.date.slice(0, 7))
+    .sort()[0];
+  const history: { month: string; daily: number; dailyOrders: number; margin: number; gross: number }[] = [];
+  if (firstSale) {
+    let month = shiftMonthKey(rangeStart.slice(0, 7), -1);
+    for (let guard = 0; guard < 24 && month >= firstSale; guard++) {
+      const monthMetrics = rangeMetrics(d, `${month}-01`, `${month}-${String(monthDays(month)).padStart(2, "0")}`);
+      if (monthMetrics.gross > 0) {
+        history.push({
+          month,
+          daily: monthMetrics.gross / monthDays(month),
+          dailyOrders: monthMetrics.orders / monthDays(month),
+          margin: monthMetrics.margin,
+          gross: monthMetrics.gross,
+        });
+      }
+      month = shiftMonthKey(month, -1);
+    }
+  }
+  const medianOf = (values: number[]) => median(values) ?? 0;
+  const histDaily = medianOf(history.map((item) => item.daily));
+  const histOrders = medianOf(history.map((item) => item.dailyOrders));
+  const histMargin = medianOf(history.map((item) => item.margin));
+  const recent = history.slice(0, 3);
+  const older = history.slice(3, 6);
+  const avg = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
+
+  const factors: HealthFactor[] = [];
+  const pct = (value: number) => `${(value * 100).toFixed(0)}%`;
+
+  // 1) Faturamento por dia comparado à mediana de todos os meses anteriores.
+  const revenueRatio = histDaily > 0 ? dailyRevenue / histDaily : metrics.gross > 0 ? 1 : 0;
+  factors.push({
+    key: "revenue",
+    label: "Faturamento x histórico",
+    weight: 30,
+    score: scoreFromPoints(revenueRatio, [[0.3, 0], [0.6, 30], [0.8, 55], [1, 75], [1.25, 100]]),
+    detail: histDaily > 0 ? `${pct(revenueRatio)} da média diária dos meses anteriores` : "primeiro mês com vendas",
+  });
+
+  // 2) Margem: valor absoluto e comparação com a margem típica da loja.
+  const marginAbsolute = scoreFromPoints(metrics.margin, [[0, 0], [10, 35], [20, 60], [30, 85], [40, 100]]);
+  const marginRelative = history.length
+    ? scoreFromPoints(metrics.margin - histMargin, [[-15, 0], [-8, 30], [-3, 60], [0, 75], [5, 100]])
+    : marginAbsolute;
+  factors.push({
+    key: "margin",
+    label: "Margem",
+    weight: 25,
+    score: (marginAbsolute + marginRelative) / 2,
+    detail: `${metrics.margin.toFixed(1).replace(".", ",")}%${history.length ? ` (típica: ${histMargin.toFixed(1).replace(".", ",")}%)` : ""}`,
+  });
+
+  // 3) Volume de pedidos por dia comparado ao histórico.
+  const ordersRatio = histOrders > 0 ? dailyOrders / histOrders : metrics.orders > 0 ? 1 : 0;
+  factors.push({
+    key: "orders",
+    label: "Pedidos x histórico",
+    weight: 15,
+    score: scoreFromPoints(ordersRatio, [[0.3, 0], [0.6, 30], [0.8, 55], [1, 75], [1.25, 100]]),
+    detail: histOrders > 0 ? `${pct(ordersRatio)} do ritmo de pedidos dos meses anteriores` : `${metrics.orders} pedido(s)`,
+  });
+
+  // 4) Tendência: últimos 3 meses fechados contra os 3 anteriores.
+  const trendRatio = recent.length && older.length ? avg(recent.map((item) => item.daily)) / Math.max(0.01, avg(older.map((item) => item.daily))) : 1;
+  factors.push({
+    key: "trend",
+    label: "Tendência (3 meses)",
+    weight: 10,
+    score: older.length ? scoreFromPoints(trendRatio, [[0.6, 0], [0.85, 40], [1, 70], [1.15, 100]]) : 70,
+    detail: older.length ? `${trendRatio >= 1 ? "+" : ""}${((trendRatio - 1) * 100).toFixed(0)}% contra os 3 meses anteriores` : "histórico curto",
+  });
+
+  // 5) Recebimento: quanto do período já entrou e quanto está vencido na carteira.
+  const receivedRatio = metrics.gross ? metrics.paid / metrics.gross : 1;
+  const overdue = d.sales
+    .filter((sale) => sale.status !== "cancelled" && !isMarketplaceSale(sale) && sale.paid < sale.total)
+    .reduce((sum, sale) => {
+      const late = (sale.installments || []).length
+        ? (sale.installments || []).some((item) => !item.paid && item.date && item.date < now)
+        : Boolean(sale.dueDate) && sale.dueDate! < now;
+      return late ? sum + amountDue(sale) : sum;
+    }, 0);
+  const monthlyBase = Math.max(1, histDaily * 30 || metrics.gross);
+  const overdueRatio = overdue / monthlyBase;
+  factors.push({
+    key: "receivables",
+    label: "Recebimento",
+    weight: 10,
+    score:
+      scoreFromPoints(receivedRatio, [[0.4, 0], [0.6, 40], [0.8, 75], [0.95, 100]]) * 0.6 +
+      scoreFromPoints(-overdueRatio, [[-0.3, 0], [-0.15, 40], [-0.05, 80], [0, 100]]) * 0.4,
+    detail: `${pct(receivedRatio)} recebido · ${brl(overdue)} vencido`,
+  });
+
+  // 6) Resultado operacional do período.
+  factors.push({
+    key: "result",
+    label: "Resultado do período",
+    weight: 10,
+    score: metrics.profit > 0 ? 100 : metrics.profit === 0 ? 50 : 0,
+    detail: `lucro estimado de ${brl(metrics.profit)}`,
+  });
+
+  let score = metrics.gross
+    ? Math.round(factors.reduce((sum, factor) => sum + factor.score * factor.weight, 0) / 100)
+    : 0;
+  // Travas: um período muito abaixo do histórico ou no prejuízo não fica "bom".
+  if (histDaily > 0 && revenueRatio < 0.4) score = Math.min(score, 19);
+  else if (histDaily > 0 && revenueRatio < 0.6) score = Math.min(score, 39);
+  if (metrics.profit < 0) score = Math.min(score, 39);
+  score = Math.max(0, Math.min(100, score));
+  const zone = HEALTH_ZONES.find((item) => score <= item.max) || HEALTH_ZONES[HEALTH_ZONES.length - 1];
+  return { score, zone, factors, months: history.length };
+}
+
+function HealthGauge({
+  d,
+  rangeStart,
+  rangeEnd,
+  metrics,
+}: {
+  d: D;
+  rangeStart: string;
+  rangeEnd: string;
+  metrics: PeriodMetrics;
+}) {
+  const health = useMemo(() => companyHealth(d, rangeStart, rangeEnd, metrics), [d, rangeStart, rangeEnd, metrics]);
+  const [showFactors, setShowFactors] = useState(false);
+  const hasData = metrics.gross > 0;
+  const status = hasData ? health.zone.label : "Sem dados";
+  const rotation = hasData ? (health.score / 100) * 180 : 0;
+  const segments = ["critical", "bad", "moderate", "good", "great"];
   return (
     <div className="panel companyHealthPanel">
       <div className="panelHeading healthPanelHeading">
         <div>
           <span className="eyebrow">Saúde da empresa</span>
           <h2>Indicador do período</h2>
-          <p>Desempenho, rentabilidade e caixa com comparação ao período anterior.</p>
+          <p>
+            Faturamento, margem, pedidos, tendência e recebimento, comparados com{" "}
+            {health.months ? `os ${health.months} mês(es) anteriores com vendas` : "o histórico"}.
+          </p>
         </div>
       </div>
 
-      <div className="healthGaugeOnly" aria-label={`Saúde da empresa: ${score} de 100, ${status}`}>
+      <div className="healthGaugeOnly" aria-label={`Saúde da empresa: ${health.score} de 100, ${status}`}>
         <svg className="healthGaugeSvg" viewBox="0 0 320 190" role="img">
-          <path
-            className="healthGaugeTrack"
-            d="M 40 160 A 120 120 0 0 1 280 160"
-            pathLength="100"
-          />
-          <path
-            className="healthGaugeArc critical"
-            d="M 40 160 A 120 120 0 0 1 280 160"
-            pathLength="100"
-            strokeDasharray="33.333 66.667"
-          />
-          <path
-            className="healthGaugeArc moderate"
-            d="M 40 160 A 120 120 0 0 1 280 160"
-            pathLength="100"
-            strokeDasharray="33.333 66.667"
-            strokeDashoffset="-33.333"
-          />
-          <path
-            className="healthGaugeArc healthy"
-            d="M 40 160 A 120 120 0 0 1 280 160"
-            pathLength="100"
-            strokeDasharray="33.334 66.666"
-            strokeDashoffset="-66.666"
-          />
-          <g
-            className="healthGaugeNeedle"
-            style={{ transform: `rotate(${safeNeedleRotation}deg)` }}
-          >
+          <path className="healthGaugeTrack" d="M 40 160 A 120 120 0 0 1 280 160" pathLength="100" />
+          {segments.map((segment, index) => (
+            <path
+              key={segment}
+              className={"healthGaugeZone zone-" + segment}
+              d="M 40 160 A 120 120 0 0 1 280 160"
+              pathLength="100"
+              strokeDasharray="20 80"
+              strokeDashoffset={-index * 20}
+            />
+          ))}
+          <g className="healthGaugeNeedle" style={{ transform: `rotate(${Math.max(0, Math.min(180, rotation))}deg)` }}>
             <line x1="160" y1="160" x2="57" y2="160" />
           </g>
           <circle className="healthGaugeHub" cx="160" cy="160" r="8" />
           <text className="healthGaugeLabel left" x="42" y="184">CRÍTICO</text>
           <text className="healthGaugeLabel middle" x="160" y="184">MODERADO</text>
-          <text className="healthGaugeLabel right" x="278" y="184">SAUDÁVEL</text>
+          <text className="healthGaugeLabel right" x="278" y="184">ÓTIMO</text>
         </svg>
-        <div className="healthGaugeScore">
-          <b>{score}</b>
+        <div className={"healthGaugeScore zone-text-" + (hasData ? health.zone.key : "none")}>
+          <b>{health.score}</b>
           <span>{status}</span>
         </div>
       </div>
+      {hasData ? (
+        <div className="healthFactors">
+          <button type="button" className="healthFactorsToggle" onClick={() => setShowFactors((value) => !value)}>
+            {showFactors ? "Esconder" : "Ver"} o que compõe a nota
+          </button>
+          {showFactors ? (
+            <ul>
+              {health.factors.map((factor) => (
+                <li key={factor.key}>
+                  <span>
+                    <b>{factor.label}</b>
+                    <small>{factor.detail}</small>
+                  </span>
+                  <em className={"zone-text-" + (HEALTH_ZONES.find((item) => Math.round(factor.score) <= item.max)?.key || "great")}>
+                    {Math.round(factor.score)}
+                  </em>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -4870,14 +4971,59 @@ function Dash({ d, set }: { d: D; set: any }) {
             String(Math.min(cutoff, monthDays(previousMonth))).padStart(2, "0"),
         ] as const;
       })();
-  const previousMetrics = rangeMetrics(d, previousStart, previousEnd);
+  const samePeriodMetrics = rangeMetrics(d, previousStart, previousEnd);
+  // No começo do mês, os mesmos dias do mês anterior podem não ter vendas. Nesse caso
+  // a comparação usa o ritmo do mês anterior inteiro, proporcional aos dias corridos.
+  const previousMonthKey = shiftMonthKey(monthKey, -1);
+  const fullPreviousMonth = rangeMetrics(
+    d,
+    previousMonthKey + "-01",
+    previousMonthKey + "-" + String(monthDays(previousMonthKey)).padStart(2, "0"),
+  );
+  const usePreviousPace =
+    !customRange && samePeriodMetrics.orders === 0 && fullPreviousMonth.orders > 0;
+  const paceFactor = cutoff / monthDays(previousMonthKey);
+  const previousMetrics: PeriodMetrics = usePreviousPace
+    ? {
+        ...fullPreviousMonth,
+        gross: fullPreviousMonth.gross * paceFactor,
+        paid: fullPreviousMonth.paid * paceFactor,
+        profit: fullPreviousMonth.profit * paceFactor,
+        orders: fullPreviousMonth.orders * paceFactor,
+        bottles: fullPreviousMonth.bottles * paceFactor,
+        apcs: fullPreviousMonth.apcs * paceFactor,
+        ml: fullPreviousMonth.ml * paceFactor,
+      }
+    : samePeriodMetrics;
+  const previousMonthName = periodMonthLabel(previousMonthKey).replace(/^./, (letter) =>
+    letter.toUpperCase(),
+  );
   const comparisonLabel = customRange
     ? "vs. período anterior"
-    : "vs. " +
-      periodMonthLabel(shiftMonthKey(monthKey, -1)).replace(/^./, (letter) =>
-        letter.toUpperCase(),
-      );
-  const previousPeriodLabel = rangeLabel(previousStart, previousEnd);
+    : usePreviousPace
+      ? "vs. ritmo de " + previousMonthName
+      : "vs. " + previousMonthName;
+  const previousPeriodLabel = usePreviousPace
+    ? `ritmo de ${previousMonthName} proporcional a ${cutoff} dia(s) (sem vendas em ${rangeLabel(previousStart, previousEnd)})`
+    : rangeLabel(previousStart, previousEnd);
+  const formatCount = (value: number) =>
+    value.toLocaleString("pt-BR", { maximumFractionDigits: usePreviousPace ? 1 : 0 });
+  // Valor médio por ml: só vendas com decantes (perfumes lacrados lançam só o lucro).
+  const decantSales = activeSales.filter((sale) => sale.items.length > 0);
+  const decantGross = decantSales.reduce((sum, sale) => sum + Math.max(0, sale.total), 0);
+  const averagePerMl = metrics.ml > 0 ? decantGross / metrics.ml : 0;
+  // Clientes que compraram pela primeira vez no período.
+  const firstPurchaseByClient = new Map<number, string>();
+  d.sales.forEach((sale) => {
+    if (sale.status === "cancelled" || !sale.clientId || !sale.date) return;
+    const current = firstPurchaseByClient.get(sale.clientId);
+    if (!current || sale.date < current) firstPurchaseByClient.set(sale.clientId, sale.date);
+  });
+  const newClients = new Set(
+    activeSales
+      .filter((sale) => sale.clientId && (firstPurchaseByClient.get(sale.clientId) || "") >= rangeStart)
+      .map((sale) => sale.clientId),
+  ).size;
   const selectedSupplyIds = d.dashboardSupplyReportIds || [];
   const dashboardSupplies = d.supplies.filter((supply) =>
     selectedSupplyIds.includes(supply.id),
@@ -4905,25 +5051,6 @@ function Dash({ d, set }: { d: D; set: any }) {
   const projection =
     !customRange && monthKey === currentMonth ? avg * daysInMonth : metrics.gross;
 
-  const suppliesCost = activeSales.reduce(
-    (sum, sale) => sum + packaging(sale, d.supplies).total,
-    0,
-  );
-  const freightCost = activeSales.reduce(
-    (sum, sale) => sum + Math.max(0, Number(sale.shippingCost || 0)),
-    0,
-  );
-  const marketplaceFees = activeSales.reduce(
-    (sum, sale) => sum + Math.max(0, Number(sale.marketplaceFee || 0)),
-    0,
-  );
-  const otherExpenses = activeSales.reduce(
-    (sum, sale) => sum + Math.max(0, Number(sale.expenses || 0)),
-    0,
-  );
-  const purchases = d.purchases
-    .filter((purchase) => dateInRange(purchase.date, rangeStart, rangeEnd))
-    .reduce((sum, purchase) => sum + Math.max(0, Number(purchase.total || 0)), 0);
 
   return (
     <>
@@ -4965,11 +5092,13 @@ function Dash({ d, set }: { d: D; set: any }) {
         <div className="metricCard metricViolet">
           <span>Pedidos</span>
           <b>{activeSales.length}</b>
-          <small>{metrics.uniqueClients} cliente(s) únicos</small>
+          <small>
+            {metrics.uniqueClients} cliente(s) únicos · {newClients} novo(s)
+          </small>
           <ComparisonBadge
             value={metricDelta(activeSales.length, previousMetrics.orders)}
             label={comparisonLabel}
-            previousValue={String(previousMetrics.orders)}
+            previousValue={formatCount(previousMetrics.orders)}
             previousPeriod={previousPeriodLabel}
           />
         </div>
@@ -4998,22 +5127,22 @@ function Dash({ d, set }: { d: D; set: any }) {
         <div className="metricCard metricOrange">
           <span>Frascos vendidos</span>
           <b>{metrics.bottles}</b>
-          <small>{metrics.apcs} APC(s) vendidos à parte</small>
+          <small>{metrics.apcs} APC(s) vendidos</small>
           <ComparisonBadge
             value={metricDelta(metrics.bottles, previousMetrics.bottles)}
             label={comparisonLabel}
-            previousValue={String(previousMetrics.bottles)}
+            previousValue={`${formatCount(previousMetrics.bottles)} frasco(s) · ${formatCount(previousMetrics.apcs)} APC(s)`}
             previousPeriod={previousPeriodLabel}
           />
         </div>
         <div className="metricCard metricPink">
           <span>Volume vendido</span>
           <b>{metrics.ml.toLocaleString("pt-BR")} ml</b>
-          <small>{brl(metrics.paid)} já recebidos</small>
+          <small>{brl(averagePerMl)} por ml vendido, em média</small>
           <ComparisonBadge
             value={metricDelta(metrics.ml, previousMetrics.ml)}
             label={comparisonLabel}
-            previousValue={previousMetrics.ml.toLocaleString("pt-BR") + " ml"}
+            previousValue={formatCount(previousMetrics.ml) + " ml"}
             previousPeriod={previousPeriodLabel}
           />
         </div>
@@ -5075,17 +5204,7 @@ function Dash({ d, set }: { d: D; set: any }) {
           </div>
         </div>
 
-        <HealthGauge
-          gross={metrics.gross}
-          previousGross={previousMetrics.gross}
-          paid={metrics.paid}
-          perfumeCost={metrics.perfumeCost}
-          suppliesCost={suppliesCost}
-          freightCost={freightCost}
-          marketplaceFees={marketplaceFees}
-          otherExpenses={otherExpenses}
-          purchases={purchases}
-        />
+        <HealthGauge d={d} rangeStart={rangeStart} rangeEnd={rangeEnd} metrics={metrics} />
       </div>
 
       <div className="dashboardLowerGrid">
@@ -5548,6 +5667,12 @@ function Sales({
               </td>
               <td>{saleCustomer(s, d)}</td>
               <td>
+                {sealedLines(s.sealedResale).map((line, index) => (
+                  <small key={"sealed" + index} className="sealedResaleTag">
+                    Lacrado: {line.perfume}
+                    {line.qty > 1 ? ` (x${line.qty})` : ""}
+                  </small>
+                ))}
                 {s.items.map((x, i) => (
                   <small key={i}>
                     {d.products.find((p) => p.id === x.productId)?.name} —{" "}
@@ -5564,7 +5689,7 @@ function Sales({
                 ) : null}
               </td>
               <td>
-                {isMarketplaceSale(s) ? s.marketplace || "Marketplace" : "Venda direta"}
+                {isMarketplaceSale(s) ? s.marketplace || "Marketplace" : s.sealedResale ? "Perfume lacrado" : "Venda direta"}
                 {s.marketplaceFee ? (
                   <small>Taxa: {brl(s.marketplaceFee)}</small>
                 ) : null}
@@ -8540,10 +8665,16 @@ function PendingPerfumes({
 }) {
   const pending = pendingPerfumePurchases(d);
   const [arrivalConfirm, setArrivalConfirm] = useState<B | null>(null);
+  const [arrivalBottle, setArrivalBottle] = useState("");
   const [pendingWarning, setPendingWarning] = useState("");
 
   function requestMarkArrived(purchase: B) {
     setPendingWarning("");
+    setArrivalBottle(
+      String(
+        highestBottleNumber(perfumeRecords(d.products, purchase.perfumeBrand, purchase.perfumeName)) + 1,
+      ),
+    );
     setArrivalConfirm(purchase);
   }
 
@@ -8557,7 +8688,8 @@ function PendingPerfumes({
           arrivalConfirm.perfumeName,
         ),
     );
-    set((state: D) => receivePerfumePurchase(state, arrivalConfirm.id));
+    const firstBottle = Math.max(1, Math.round(Number(arrivalBottle) || 1));
+    set((state: D) => receivePerfumePurchase(state, arrivalConfirm.id, today(), firstBottle));
     notify(
       existing
         ? "Perfume recebido e somado ao estoque existente."
@@ -8692,16 +8824,33 @@ function PendingPerfumes({
                     ? "O novo volume será somado ao cadastro já existente, sem criar outro perfume."
                     : "O perfume será incluído no estoque e passará a ficar disponível no sistema."}{" "}
                   {bottleNumbersLabel(
-                    highestBottleNumber(
-                      perfumeRecords(
-                        d.products,
-                        arrivalConfirm.perfumeBrand,
-                        arrivalConfirm.perfumeName,
+                    Math.max(
+                      highestBottleNumber(
+                        perfumeRecords(
+                          d.products,
+                          arrivalConfirm.perfumeBrand,
+                          arrivalConfirm.perfumeName,
+                        ),
                       ),
+                      Math.max(1, Math.round(Number(arrivalBottle) || 1)) - 1,
                     ),
                     arrivalConfirm.qty,
                   )}
                 </p>
+                <label className="arrivalBottleField">
+                  <span>Numeração do frasco</span>
+                  <input
+                    inputMode="numeric"
+                    value={arrivalBottle}
+                    onChange={(event) => setArrivalBottle(event.target.value.replace(/\D/g, ""))}
+                    aria-label="Numeração do primeiro frasco desta compra"
+                  />
+                  <small>
+                    Mude se este perfume já teve frascos antes do sistema (ex.: o frasco 1 foi vendido
+                    no sistema antigo, então este é o nº 2). Não pode ser menor que o próximo
+                    número livre.
+                  </small>
+                </label>
               </div>
             </div>
             <footer className="pendingArrivalConfirmActions">
@@ -14404,8 +14553,10 @@ const MONTH_FULL = [
 ];
 const WEEKDAY_NAMES = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 
+// Mesmas vendas que entram no faturamento do sistema: sem canceladas, brindes e
+// vendas antigas sem itens (cadastradas só para controlar valores a receber).
 const revenueSales = (sales: V[]) =>
-  sales.filter((sale) => sale.status !== "cancelled" && !isNoCost(sale) && sale.date);
+  sales.filter((sale) => sale.status !== "cancelled" && !isNoCost(sale) && !isHistoricalSale(sale) && sale.date);
 
 function nthWeekdayOfMonth(year: number, month: number, weekday: number, nth: number) {
   const first = new Date(year, month, 1);
@@ -14599,7 +14750,8 @@ function SeasonalityInsight({ d }: { d: D }) {
           })}
         </div>
         <small className="paybackNote">
-          Considera as vendas não canceladas (sem brindes), incluindo marketplaces. Em "Todo o
+          Considera as mesmas vendas do faturamento (sem canceladas, brindes e vendas antigas
+          cadastradas só para controle de valores a receber), incluindo marketplaces. Em "Todo o
           histórico", meses que aparecem em mais de um ano somam os anos. Na lista de datas, o valor
           do mês é a média por ano.
         </small>
@@ -15142,6 +15294,346 @@ function ClientInsightsDialog({ d, close }: { d: D; close: () => void }) {
           </button>
         </footer>
       </div>
+    </div>
+  );
+}
+
+// ─── Venda de perfume lacrado (revenda de fornecedor) ───────────────────────
+
+/**
+ * Lançamento de perfume lacrado comprado de um fornecedor parceiro e revendido.
+ * O valor da venda no sistema é só o lucro da operação (cobrado − pago ao fornecedor):
+ * não mexe no estoque de perfumes nem consome insumos.
+ */
+type SealedLine = { perfume: string; qty: number; salePrice?: number; cost?: number };
+
+/** Perfumes de uma venda de lacrados (aceita o formato antigo, de um perfume só). */
+function sealedLines(info?: V["sealedResale"]): SealedLine[] {
+  if (!info) return [];
+  if (info.lines?.length) return info.lines;
+  return [{ perfume: info.perfume, qty: info.qty || 1, salePrice: info.salePrice, cost: info.cost }];
+}
+
+function SealedResaleDialog({
+  d,
+  set,
+  saleId,
+  close,
+  notify,
+}: {
+  d: D;
+  set: any;
+  saleId?: number;
+  close: () => void;
+  notify: (message: string) => void;
+}) {
+  const existing = saleId ? d.sales.find((sale) => sale.id === saleId) : undefined;
+  const info = existing?.sealedResale;
+  const sellers = (d.teamMembers || []).filter((member) => member.active !== false);
+  type LineDraft = { key: number; perfume: string; qty: string; salePrice: string; cost: string };
+  const toDraft = (line: SealedLine, index: number): LineDraft => ({
+    key: index,
+    perfume: line.perfume,
+    qty: String(line.qty || 1),
+    salePrice: line.salePrice !== undefined ? String(line.salePrice) : "",
+    cost: line.cost !== undefined ? String(line.cost) : "",
+  });
+  const [date, setDate] = useState(existing?.date || today());
+  const [clientId, setClientId] = useState(existing?.clientId || 0);
+  const [newClient, setNewClient] = useState(false);
+  const [newClientName, setNewClientName] = useState("");
+  const [newClientPhone, setNewClientPhone] = useState("");
+  const [lines, setLines] = useState<LineDraft[]>(
+    info ? sealedLines(info).map(toDraft) : [{ key: 0, perfume: "", qty: "1", salePrice: "", cost: "" }],
+  );
+  const [supplier, setSupplier] = useState(info?.supplier || "");
+  const [profit, setProfit] = useState(existing ? String(existing.total) : "");
+  const [profitEdited, setProfitEdited] = useState(Boolean(existing));
+  const [sellerId, setSellerId] = useState(
+    existing?.sellerId ? String(existing.sellerId) : sellers.length === 1 ? String(sellers[0].id) : "",
+  );
+  const [payment, setPayment] = useState(existing?.payment || "Pix");
+  const [received, setReceived] = useState(existing ? existing.paid >= existing.total : true);
+  const [error, setError] = useState("");
+
+  const updateLine = (key: number, patch: Partial<LineDraft>) =>
+    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  const allPriced = lines.every((line) => line.salePrice.trim() && line.cost.trim());
+  const computedProfit = allPriced
+    ? lines.reduce((sum, line) => sum + parseDecimal(line.salePrice) - parseDecimal(line.cost), 0)
+    : undefined;
+  const shownProfit = profitEdited
+    ? profit
+    : computedProfit !== undefined
+      ? String(Math.round(computedProfit * 100) / 100)
+      : profit;
+
+  function save() {
+    setError("");
+    const profitValue = parseDecimal(shownProfit);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setError("Informe a data da venda.");
+    if (!newClient && !clientId) return setError("Selecione o cliente ou cadastre um novo.");
+    if (newClient && !newClientName.trim()) return setError("Informe o nome do novo cliente.");
+    const finalLines: SealedLine[] = lines
+      .filter((line) => line.perfume.trim())
+      .map((line) => ({
+        perfume: line.perfume.trim().slice(0, 160),
+        qty: Math.max(1, Math.round(Number(line.qty) || 1)),
+        salePrice: line.salePrice.trim() ? parseDecimal(line.salePrice) : undefined,
+        cost: line.cost.trim() ? parseDecimal(line.cost) : undefined,
+      }));
+    if (!finalLines.length) return setError("Informe pelo menos um perfume vendido.");
+    if (!Number.isFinite(profitValue) || profitValue < 0) return setError("Informe o lucro da operação (zero ou mais).");
+    if (!sellerId) return setError("Selecione o vendedor.");
+    const summary = finalLines.map((line) => `${line.perfume}${line.qty > 1 ? ` (x${line.qty})` : ""}`).join(", ");
+    const priced = finalLines.every((line) => line.salePrice !== undefined && line.cost !== undefined);
+    set((x: D) => {
+      let clients = x.clients;
+      let finalClientId = clientId;
+      if (newClient) {
+        finalClientId = Math.max(Date.now(), ...x.clients.map((client) => client.id + 1));
+        clients = [
+          ...clients,
+          {
+            id: finalClientId,
+            name: newClientName.trim(),
+            phone: formatClientPhone(newClientPhone),
+            cpf: "",
+            cep: "",
+            number: "",
+            complement: "",
+            district: "",
+            city: "",
+            state: "",
+            date,
+            addresses: [],
+          } as C,
+        ];
+      }
+      const base: Partial<V> = existing || {};
+      const sale: V = {
+        ...(base as V),
+        id: existing?.id ?? x.sales.reduce((max, current) => Math.max(max, current.id), 0) + 1,
+        date,
+        clientId: finalClientId,
+        items: [],
+        total: profitValue,
+        paid: received ? profitValue : Math.min(existing?.paid || 0, profitValue),
+        payment,
+        installments: existing?.installments || [],
+        prepared: true,
+        sent: true,
+        status: existing?.status || "active",
+        sellerId: Number(sellerId),
+        expenses: 0,
+        channel: "direct",
+        marketplaceFee: 0,
+        shippingCost: 0,
+        shippingPaidBy: "client",
+        // Sem insumos: o perfume vai lacrado, direto do fornecedor.
+        supplyOverrides: Object.fromEntries(
+          packagingOptions({ items: [], status: "active" } as any, x.supplies).map((option) => [option.name, 0]),
+        ),
+        description: `Perfume lacrado: ${summary}`,
+        sealedResale: {
+          lines: finalLines,
+          perfume: summary,
+          qty: finalLines.reduce((sum, line) => sum + line.qty, 0),
+          supplier: supplier || undefined,
+          salePrice: priced ? finalLines.reduce((sum, line) => sum + (line.salePrice || 0), 0) : undefined,
+          cost: priced ? finalLines.reduce((sum, line) => sum + (line.cost || 0), 0) : undefined,
+        },
+      };
+      return {
+        ...x,
+        clients,
+        sales: existing ? x.sales.map((item) => (item.id === sale.id ? sale : item)) : [sale, ...x.sales],
+      };
+    });
+    notify(existing ? "Venda de perfume lacrado atualizada." : "Venda de perfume lacrado lançada.");
+    close();
+  }
+
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <form
+        className="sealedResaleDialog"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <header>
+          <div>
+            <small>{existing ? "EDITAR LANÇAMENTO" : "NOVO LANÇAMENTO"}</small>
+            <h2>Perfume lacrado</h2>
+            <p>
+              Revenda de perfume do fornecedor parceiro. O valor que entra no sistema é só o lucro
+              da operação; o estoque de perfumes e os insumos não são alterados.
+            </p>
+          </div>
+          <button type="button" className="sealedClose" onClick={close} aria-label="Fechar">
+            <X />
+          </button>
+        </header>
+        <div className="sealedGrid two">
+          <label>
+            <span>Data da venda</span>
+            <DateInput value={date} max={today()} onChange={(event) => setDate(event.target.value)} />
+          </label>
+          <label>
+            <span>Vendedor</span>
+            <SysSelect value={sellerId} onChange={(event) => setSellerId(event.target.value)}>
+              <option value="">Selecione...</option>
+              {sellers.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+            </SysSelect>
+          </label>
+        </div>
+        {newClient ? (
+          <div className="sealedNewClient">
+            <div className="sealedGrid two">
+              <label>
+                <span>Nome do novo cliente</span>
+                <input value={newClientName} onChange={(event) => setNewClientName(event.target.value)} />
+              </label>
+              <label>
+                <span>Telefone (opcional)</span>
+                <input value={newClientPhone} onChange={(event) => setNewClientPhone(event.target.value)} />
+              </label>
+            </div>
+            <button type="button" className="sealedLink" onClick={() => setNewClient(false)}>
+              Escolher um cliente cadastrado
+            </button>
+          </div>
+        ) : (
+          <div className="sealedClientPicker">
+            <SaleClientPicker
+              clients={d.clients}
+              selectedId={clientId}
+              onSelect={(id) => setClientId(id)}
+              onNewClient={() => setNewClient(true)}
+            />
+          </div>
+        )}
+        <div className="sealedLines">
+          <div className="sealedLinesHead">
+            <span>Perfumes vendidos</span>
+            <small>Valores opcionais por perfume, para o lucro ser calculado sozinho</small>
+          </div>
+          {lines.map((line, index) => (
+            <div key={line.key} className="sealedLine">
+              <label className="sealedLinePerfume">
+                <span>Perfume {lines.length > 1 ? index + 1 : ""}</span>
+                <input
+                  value={line.perfume}
+                  maxLength={160}
+                  placeholder="Ex.: Dior Sauvage Elixir 100 ml"
+                  onChange={(event) => updateLine(line.key, { perfume: event.target.value })}
+                />
+              </label>
+              <label className="sealedLineQty">
+                <span>Qtd.</span>
+                <input inputMode="numeric" value={line.qty} onChange={(event) => updateLine(line.key, { qty: event.target.value.replace(/\D/g, "") })} />
+              </label>
+              <label>
+                <span>Cobrado (R$)</span>
+                <input inputMode="decimal" value={line.salePrice} onChange={(event) => updateLine(line.key, { salePrice: event.target.value })} />
+              </label>
+              <label>
+                <span>Pago ao fornecedor (R$)</span>
+                <input inputMode="decimal" value={line.cost} onChange={(event) => updateLine(line.key, { cost: event.target.value })} />
+              </label>
+              <button
+                type="button"
+                className="sealedRemove"
+                disabled={lines.length === 1}
+                onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}
+                aria-label={`Remover perfume ${index + 1}`}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="sealedAddLine"
+            onClick={() =>
+              setLines((current) => [
+                ...current,
+                { key: Math.max(0, ...current.map((item) => item.key)) + 1, perfume: "", qty: "1", salePrice: "", cost: "" },
+              ])
+            }
+          >
+            <Plus /> Adicionar outro perfume
+          </button>
+        </div>
+        <div className="sealedGrid two">
+          <label>
+            <span>Fornecedor (opcional)</span>
+            <SysSelect value={supplier} onChange={(event) => setSupplier(event.target.value)}>
+              <option value="">Não informar</option>
+              {d.suppliers.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </SysSelect>
+          </label>
+          <label className="sealedProfitField">
+            <span>Lucro total da operação (R$)</span>
+            <input
+              inputMode="decimal"
+              value={shownProfit}
+              onChange={(event) => {
+                setProfitEdited(true);
+                setProfit(event.target.value);
+              }}
+            />
+            <small>
+              {computedProfit !== undefined && !profitEdited
+                ? "Calculado: cobrado − pago ao fornecedor, somando os perfumes."
+                : "Digite o lucro, ou preencha cobrado e pago de todos os perfumes."}
+            </small>
+          </label>
+        </div>
+        <div className="sealedGrid two">
+          <label>
+            <span>Forma de pagamento</span>
+            <SysSelect value={payment} onChange={(event) => setPayment(event.target.value)}>
+              {[...standardPayments, "Outro"].map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </SysSelect>
+          </label>
+          <label>
+            <span>Lucro já recebido?</span>
+            <SysSelect value={received ? "yes" : "no"} onChange={(event) => setReceived(event.target.value === "yes")}>
+              <option value="yes">Sim</option>
+              <option value="no">Não, fica a receber</option>
+            </SysSelect>
+          </label>
+        </div>
+        {error ? <p className="crmOrderError" role="alert">{error}</p> : null}
+        <footer className="sealedFooter">
+          <button type="button" className="sealedCancel" onClick={close}>
+            Cancelar
+          </button>
+          <button type="submit" className="primary">
+            {existing ? "Salvar alterações" : "Lançar venda"}
+          </button>
+        </footer>
+      </form>
     </div>
   );
 }
@@ -16585,7 +17077,7 @@ function Form({
           { ...f, brand, name: parsedName.name },
           existingProduct?.id,
         );
-        const bottleNumber = Math.max(
+        const typedBottleNumber = Math.max(
           1,
           Math.round(
             Number(f.bottleNumber) ||
@@ -16594,6 +17086,20 @@ function Form({
               1,
           ),
         );
+        // Novo cadastro de um perfume que já existe (mesmo nome): continua a
+        // numeração dos frascos em vez de começar de novo no frasco nº 1.
+        const sameNameRecords = existingProduct
+          ? []
+          : x.products.filter(
+              (item) =>
+                normalizeSearch(productDisplayName(item)) ===
+                normalizeSearch(`${brand} ${parsedName.name}`),
+            );
+        const highestExisting = highestBottleNumber(sameNameRecords);
+        const bottleNumber =
+          sameNameRecords.length && typedBottleNumber <= highestExisting
+            ? highestExisting + 1
+            : typedBottleNumber;
         const previousHistory = existingProduct?.bottleHistory?.length
           ? [...existingProduct.bottleHistory]
           : normalizeBottleHistory(existingProduct || {}, bottleNumber);
