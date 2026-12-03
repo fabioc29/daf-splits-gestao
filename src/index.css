@@ -17865,3 +17865,34 @@ select.sysInvalid {
 .overlay > .systemDialog.saleTypeChooser {
   width: min(780px, calc(100vw - 32px));
 }
+
+/* Chegada de perfume: numeração do frasco */
+.arrivalBottleField {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+}
+.arrivalBottleField span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.arrivalBottleField input {
+  width: 110px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input, var(--panel-2));
+  color: var(--text);
+  font-weight: 800;
+}
+.arrivalBottleField input:focus-visible {
+  outline: none !important;
+  border-color: var(--gold);
+}
+.arrivalBottleField small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}

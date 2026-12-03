@@ -756,6 +756,8 @@ function receivePerfumePurchase(
   state: D,
   purchaseId: number,
   receivedAt = today(),
+  /** Número do primeiro frasco desta compra (ex.: frasco 1 vendido no sistema antigo). */
+  firstBottleNumber?: number,
 ): D {
   const purchase = state.purchases.find((item) => item.id === purchaseId);
   if (
@@ -784,7 +786,10 @@ function receivePerfumePurchase(
     chosen && perfumeIdentity(chosen.brand, chosen.name) === perfumeIdentity(brand, name)
       ? chosen
       : perfumeTargetRecord(matchingProducts);
-  const startingBottleNumber = highestBottleNumber(matchingProducts);
+  const startingBottleNumber = Math.max(
+    highestBottleNumber(matchingProducts),
+    Math.max(1, Math.round(Number(firstBottleNumber) || 0)) - 1,
+  );
   const bottleNumbers = Array.from(
     { length: qty },
     (_, index) => startingBottleNumber + index + 1,
@@ -8651,10 +8656,16 @@ function PendingPerfumes({
 }) {
   const pending = pendingPerfumePurchases(d);
   const [arrivalConfirm, setArrivalConfirm] = useState<B | null>(null);
+  const [arrivalBottle, setArrivalBottle] = useState("");
   const [pendingWarning, setPendingWarning] = useState("");
 
   function requestMarkArrived(purchase: B) {
     setPendingWarning("");
+    setArrivalBottle(
+      String(
+        highestBottleNumber(perfumeRecords(d.products, purchase.perfumeBrand, purchase.perfumeName)) + 1,
+      ),
+    );
     setArrivalConfirm(purchase);
   }
 
@@ -8668,7 +8679,8 @@ function PendingPerfumes({
           arrivalConfirm.perfumeName,
         ),
     );
-    set((state: D) => receivePerfumePurchase(state, arrivalConfirm.id));
+    const firstBottle = Math.max(1, Math.round(Number(arrivalBottle) || 1));
+    set((state: D) => receivePerfumePurchase(state, arrivalConfirm.id, today(), firstBottle));
     notify(
       existing
         ? "Perfume recebido e somado ao estoque existente."
@@ -8803,16 +8815,33 @@ function PendingPerfumes({
                     ? "O novo volume será somado ao cadastro já existente, sem criar outro perfume."
                     : "O perfume será incluído no estoque e passará a ficar disponível no sistema."}{" "}
                   {bottleNumbersLabel(
-                    highestBottleNumber(
-                      perfumeRecords(
-                        d.products,
-                        arrivalConfirm.perfumeBrand,
-                        arrivalConfirm.perfumeName,
+                    Math.max(
+                      highestBottleNumber(
+                        perfumeRecords(
+                          d.products,
+                          arrivalConfirm.perfumeBrand,
+                          arrivalConfirm.perfumeName,
+                        ),
                       ),
+                      Math.max(1, Math.round(Number(arrivalBottle) || 1)) - 1,
                     ),
                     arrivalConfirm.qty,
                   )}
                 </p>
+                <label className="arrivalBottleField">
+                  <span>Numeração do frasco</span>
+                  <input
+                    inputMode="numeric"
+                    value={arrivalBottle}
+                    onChange={(event) => setArrivalBottle(event.target.value.replace(/\D/g, ""))}
+                    aria-label="Numeração do primeiro frasco desta compra"
+                  />
+                  <small>
+                    Mude se este perfume já teve frascos antes do sistema (ex.: o frasco 1 foi vendido
+                    no sistema antigo, então este é o nº 2). Não pode ser menor que o próximo
+                    número livre.
+                  </small>
+                </label>
               </div>
             </div>
             <footer className="pendingArrivalConfirmActions">
