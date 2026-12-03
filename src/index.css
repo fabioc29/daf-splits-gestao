@@ -17814,3 +17814,54 @@ select.sysInvalid {
   font-weight: 900;
   font-size: 15px;
 }
+
+/* Venda de perfume lacrado */
+.overlay form.sealedResaleDialog {
+  width: min(720px, 100%) !important;
+}
+.sealedResaleDialog header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sealedResaleDialog header small {
+  color: var(--muted);
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.sealedNewClient {
+  display: grid;
+  gap: 6px;
+}
+.sealedNewClient .linkButton {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sealedProfitField input {
+  border-color: color-mix(in srgb, var(--success) 60%, transparent) !important;
+  color: var(--success) !important;
+  font-weight: 800;
+}
+.sealedResaleTag {
+  color: var(--gold) !important;
+  font-weight: 700;
+}
+.saleTypeOptions {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+@media (max-width: 720px) {
+  .saleTypeOptions {
+    grid-template-columns: 1fr !important;
+  }
+}
+.overlay > .systemDialog.saleTypeChooser {
+  width: min(780px, calc(100vw - 32px));
+}

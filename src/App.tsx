@@ -233,6 +233,8 @@ type V = SourceIdentity & {
   crmRequestId?: string;
   /** Motivo do desconto informado ao lançar a venda (opcional). */
   discountReason?: string;
+  /** Revenda de perfume lacrado: o total da venda é só o lucro da operação. */
+  sealedResale?: { perfume: string; qty: number; supplier?: string; salePrice?: number; cost?: number };
   /** Pagamentos registrados pela baixa em Vendas a receber. */
   paymentHistory?: { date: string; amount: number; recordedAt?: string }[];
 };
@@ -1068,8 +1070,9 @@ const REGION_STATE_COLORS = [
 const isMarketplaceSale = (sale: V) =>
   sale.channel === "marketplace" || Boolean(sale.marketplace);
 const isHistoricalSale = (sale: V) =>
-  Boolean(sale.historical) ||
-  (!isMarketplaceSale(sale) && (sale.items || []).length === 0);
+  !sale.sealedResale &&
+  (Boolean(sale.historical) ||
+    (!isMarketplaceSale(sale) && (sale.items || []).length === 0));
 const isInstallmentSale = (sale: V) =>
   sale.payment === "À prazo" ||
   Boolean(sale.dueDate) ||
@@ -1577,6 +1580,12 @@ function System({ session }: { session: Session }) {
   // Pedidos do CRM: undefined = carregando; null = migração ainda não aplicada no banco.
   const [crmOrders, setCrmOrders] = useState<CrmOrdersSnapshot | null | undefined>(undefined);
   const [clientInsightsOpen, setClientInsightsOpen] = useState(false);
+  const [sealedResale, setSealedResale] = useState<{ id?: number } | null>(null);
+  // Vendas de perfume lacrado abrem o próprio formulário (sem itens de decante).
+  const editSale = (id: number) =>
+    data.sales.find((sale) => sale.id === id)?.sealedResale
+      ? setSealedResale({ id })
+      : setModal({ type: "sale", id });
   const crmOrdersMissing = useRef(false);
   async function refreshCrmOrders() {
     try {
@@ -2280,6 +2289,15 @@ const action =
             ) : null}
           </div>
         </header>
+        {sealedResale ? (
+          <SealedResaleDialog
+            d={data}
+            set={setData}
+            saleId={sealedResale.id}
+            close={() => setSealedResale(null)}
+            notify={notify}
+          />
+        ) : null}
         {clientInsightsOpen ? (
           <ClientInsightsDialog d={data} close={() => setClientInsightsOpen(false)} />
         ) : null}
@@ -2302,7 +2320,7 @@ const action =
               <header>
                 <div>
                   <h2 id="sale-type-chooser-title">Novo lançamento</h2>
-                  <p>Esta venda é direta ou veio de um marketplace?</p>
+                  <p>Que tipo de venda você quer lançar?</p>
                 </div>
                 <button
                   type="button"
@@ -2336,6 +2354,17 @@ const action =
                   <b>Venda de marketplace</b>
                   <small>Pedido do TikTok Shop ou da Shopee, com taxa e repasse da plataforma.</small>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleTypeChooserOpen(false);
+                    setSealedResale({});
+                  }}
+                >
+                  <PackageOpen />
+                  <b>Perfume lacrado</b>
+                  <small>Revenda de perfume do fornecedor parceiro. Lança só o lucro da operação.</small>
+                </button>
               </div>
             </div>
           </div>
@@ -2359,7 +2388,7 @@ const action =
           ) : page === "sales" ? (
             <Sales
               d={data}
-              edit={(id) => setModal({ type: "sale", id })}
+              edit={editSale}
               set={setData}
               notify={notify}
             />
@@ -2373,7 +2402,7 @@ const action =
             <Receivables
               d={data}
               set={setData}
-              edit={(id) => setModal({ type: "sale", id })}
+              edit={editSale}
               notify={notify}
             />
           ) : page === "payables" ? (
@@ -2922,8 +2951,8 @@ function normalizeData(stored: any): D {
         Number(s.shippingCost || 0) > 0 ? "daf" : s.shippingPaidBy || "client",
       accumulatingDecants: Boolean(s.accumulatingDecants),
       historical:
-        Boolean(s.historical) ||
-        (!marketplaceSale && (s.items || []).length === 0),
+        !s.sealedResale &&
+        (Boolean(s.historical) || (!marketplaceSale && (s.items || []).length === 0)),
       items: (s.items || []).map((item: L) => {
         const alias = productAliases.get(item.productId);
         const oldBottleNumber = item.bottleNumber
@@ -4965,6 +4994,10 @@ function Dash({ d, set }: { d: D; set: any }) {
     : rangeLabel(previousStart, previousEnd);
   const formatCount = (value: number) =>
     value.toLocaleString("pt-BR", { maximumFractionDigits: usePreviousPace ? 1 : 0 });
+  // Valor médio por ml: só vendas com decantes (perfumes lacrados lançam só o lucro).
+  const decantSales = activeSales.filter((sale) => sale.items.length > 0);
+  const decantGross = decantSales.reduce((sum, sale) => sum + Math.max(0, sale.total), 0);
+  const averagePerMl = metrics.ml > 0 ? decantGross / metrics.ml : 0;
   // Clientes que compraram pela primeira vez no período.
   const firstPurchaseByClient = new Map<number, string>();
   d.sales.forEach((sale) => {
@@ -5080,20 +5113,18 @@ function Dash({ d, set }: { d: D; set: any }) {
         <div className="metricCard metricOrange">
           <span>Frascos vendidos</span>
           <b>{metrics.bottles}</b>
-          <small>
-            {metrics.apcs} APC(s) vendidos · {formatCount(previousMetrics.apcs)} no período anterior
-          </small>
+          <small>{metrics.apcs} APC(s) vendidos</small>
           <ComparisonBadge
             value={metricDelta(metrics.bottles, previousMetrics.bottles)}
             label={comparisonLabel}
-            previousValue={formatCount(previousMetrics.bottles)}
+            previousValue={`${formatCount(previousMetrics.bottles)} frasco(s) · ${formatCount(previousMetrics.apcs)} APC(s)`}
             previousPeriod={previousPeriodLabel}
           />
         </div>
         <div className="metricCard metricPink">
           <span>Volume vendido</span>
           <b>{metrics.ml.toLocaleString("pt-BR")} ml</b>
-          <small>{brl(metrics.paid)} já recebidos</small>
+          <small>{brl(averagePerMl)} por ml vendido, em média</small>
           <ComparisonBadge
             value={metricDelta(metrics.ml, previousMetrics.ml)}
             label={comparisonLabel}
@@ -5622,6 +5653,12 @@ function Sales({
               </td>
               <td>{saleCustomer(s, d)}</td>
               <td>
+                {s.sealedResale ? (
+                  <small className="sealedResaleTag">
+                    Lacrado: {s.sealedResale.perfume}
+                    {s.sealedResale.qty > 1 ? ` (x${s.sealedResale.qty})` : ""}
+                  </small>
+                ) : null}
                 {s.items.map((x, i) => (
                   <small key={i}>
                     {d.products.find((p) => p.id === x.productId)?.name} —{" "}
@@ -5638,7 +5675,7 @@ function Sales({
                 ) : null}
               </td>
               <td>
-                {isMarketplaceSale(s) ? s.marketplace || "Marketplace" : "Venda direta"}
+                {isMarketplaceSale(s) ? s.marketplace || "Marketplace" : s.sealedResale ? "Perfume lacrado" : "Venda direta"}
                 {s.marketplaceFee ? (
                   <small>Taxa: {brl(s.marketplaceFee)}</small>
                 ) : null}
@@ -15223,6 +15260,280 @@ function ClientInsightsDialog({ d, close }: { d: D; close: () => void }) {
   );
 }
 
+// ─── Venda de perfume lacrado (revenda de fornecedor) ───────────────────────
+
+/**
+ * Lançamento de perfume lacrado comprado de um fornecedor parceiro e revendido.
+ * O valor da venda no sistema é só o lucro da operação (cobrado − pago ao fornecedor):
+ * não mexe no estoque de perfumes nem consome insumos.
+ */
+function SealedResaleDialog({
+  d,
+  set,
+  saleId,
+  close,
+  notify,
+}: {
+  d: D;
+  set: any;
+  saleId?: number;
+  close: () => void;
+  notify: (message: string) => void;
+}) {
+  const existing = saleId ? d.sales.find((sale) => sale.id === saleId) : undefined;
+  const info = existing?.sealedResale;
+  const sellers = (d.teamMembers || []).filter((member) => member.active !== false);
+  const [date, setDate] = useState(existing?.date || today());
+  const [clientId, setClientId] = useState(existing?.clientId || 0);
+  const [newClient, setNewClient] = useState(false);
+  const [newClientName, setNewClientName] = useState("");
+  const [newClientPhone, setNewClientPhone] = useState("");
+  const [perfume, setPerfume] = useState(info?.perfume || "");
+  const [qty, setQty] = useState(String(info?.qty || 1));
+  const [supplier, setSupplier] = useState(info?.supplier || "");
+  const [salePrice, setSalePrice] = useState(info?.salePrice ? String(info.salePrice) : "");
+  const [cost, setCost] = useState(info?.cost ? String(info.cost) : "");
+  const [profit, setProfit] = useState(existing ? String(existing.total) : "");
+  const [profitEdited, setProfitEdited] = useState(Boolean(existing));
+  const [sellerId, setSellerId] = useState(
+    existing?.sellerId ? String(existing.sellerId) : sellers.length === 1 ? String(sellers[0].id) : "",
+  );
+  const [payment, setPayment] = useState(existing?.payment || "Pix");
+  const [received, setReceived] = useState(existing ? existing.paid >= existing.total : true);
+  const [error, setError] = useState("");
+
+  const computedProfit =
+    salePrice.trim() && cost.trim() ? parseDecimal(salePrice) - parseDecimal(cost) : undefined;
+  const shownProfit = profitEdited ? profit : computedProfit !== undefined ? String(Math.round(computedProfit * 100) / 100) : profit;
+
+  function save() {
+    setError("");
+    const profitValue = parseDecimal(shownProfit);
+    const quantity = Math.max(1, Math.round(Number(qty) || 1));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setError("Informe a data da venda.");
+    if (!newClient && !clientId) return setError("Selecione o cliente ou cadastre um novo.");
+    if (newClient && !newClientName.trim()) return setError("Informe o nome do novo cliente.");
+    if (!perfume.trim()) return setError("Informe qual perfume foi vendido.");
+    if (!Number.isFinite(profitValue) || profitValue < 0) return setError("Informe o lucro da operação (zero ou mais).");
+    if (!sellerId) return setError("Selecione o vendedor.");
+    set((x: D) => {
+      let clients = x.clients;
+      let finalClientId = clientId;
+      if (newClient) {
+        finalClientId = Math.max(Date.now(), ...x.clients.map((client) => client.id + 1));
+        clients = [
+          ...clients,
+          {
+            id: finalClientId,
+            name: newClientName.trim(),
+            phone: formatClientPhone(newClientPhone),
+            cpf: "",
+            cep: "",
+            number: "",
+            complement: "",
+            district: "",
+            city: "",
+            state: "",
+            date,
+            addresses: [],
+          } as C,
+        ];
+      }
+      const base: Partial<V> = existing || {};
+      const sale: V = {
+        ...(base as V),
+        id: existing?.id ?? x.sales.reduce((max, current) => Math.max(max, current.id), 0) + 1,
+        date,
+        clientId: finalClientId,
+        items: [],
+        total: profitValue,
+        paid: received ? profitValue : Math.min(existing?.paid || 0, profitValue),
+        payment,
+        installments: existing?.installments || [],
+        prepared: true,
+        sent: true,
+        status: existing?.status || "active",
+        sellerId: Number(sellerId),
+        expenses: 0,
+        channel: "direct",
+        marketplaceFee: 0,
+        shippingCost: 0,
+        shippingPaidBy: "client",
+        // Sem insumos: o perfume vai lacrado, direto do fornecedor.
+        supplyOverrides: Object.fromEntries(
+          packagingOptions({ items: [], status: "active" } as any, x.supplies).map((option) => [option.name, 0]),
+        ),
+        description: `Perfume lacrado: ${perfume.trim()}${quantity > 1 ? ` (x${quantity})` : ""}`,
+        sealedResale: {
+          perfume: perfume.trim(),
+          qty: quantity,
+          supplier: supplier || undefined,
+          salePrice: salePrice.trim() ? parseDecimal(salePrice) : undefined,
+          cost: cost.trim() ? parseDecimal(cost) : undefined,
+        },
+      };
+      return {
+        ...x,
+        clients,
+        sales: existing ? x.sales.map((item) => (item.id === sale.id ? sale : item)) : [sale, ...x.sales],
+      };
+    });
+    notify(existing ? "Venda de perfume lacrado atualizada." : "Venda de perfume lacrado lançada.");
+    close();
+  }
+
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <form
+        className="sealedResaleDialog"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <header>
+          <div>
+            <small>{existing ? "EDITAR LANÇAMENTO" : "NOVO LANÇAMENTO"}</small>
+            <h2>Perfume lacrado</h2>
+            <p>
+              Revenda de perfume do fornecedor parceiro. O valor que entra no sistema é só o lucro
+              da operação; o estoque de perfumes e os insumos não são alterados.
+            </p>
+          </div>
+          <button type="button" onClick={close} aria-label="Fechar">
+            <X />
+          </button>
+        </header>
+        <div className="row">
+          <label>
+            <span>Data da venda</span>
+            <DateInput value={date} max={today()} onChange={(event) => setDate(event.target.value)} />
+          </label>
+          <label>
+            <span>Vendedor</span>
+            <SysSelect value={sellerId} onChange={(event) => setSellerId(event.target.value)}>
+              <option value="">Selecione...</option>
+              {sellers.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+            </SysSelect>
+          </label>
+        </div>
+        {newClient ? (
+          <div className="sealedNewClient">
+            <div className="row">
+              <label>
+                <span>Nome do novo cliente</span>
+                <input value={newClientName} onChange={(event) => setNewClientName(event.target.value)} />
+              </label>
+              <label>
+                <span>Telefone (opcional)</span>
+                <input value={newClientPhone} onChange={(event) => setNewClientPhone(event.target.value)} />
+              </label>
+            </div>
+            <button type="button" className="linkButton" onClick={() => setNewClient(false)}>
+              Escolher um cliente cadastrado
+            </button>
+          </div>
+        ) : (
+          <SaleClientPicker
+            clients={d.clients}
+            selectedId={clientId}
+            onSelect={(id) => setClientId(id)}
+            onNewClient={() => setNewClient(true)}
+          />
+        )}
+        <div className="row">
+          <label className="sealedPerfumeField">
+            <span>Perfume vendido</span>
+            <input
+              value={perfume}
+              maxLength={160}
+              placeholder="Ex.: Dior Sauvage Elixir 100 ml"
+              onChange={(event) => setPerfume(event.target.value)}
+            />
+          </label>
+          <label>
+            <span>Quantidade</span>
+            <input inputMode="numeric" value={qty} onChange={(event) => setQty(event.target.value)} />
+          </label>
+        </div>
+        <label>
+          <span>Fornecedor (opcional)</span>
+          <SysSelect value={supplier} onChange={(event) => setSupplier(event.target.value)}>
+            <option value="">Não informar</option>
+            {d.suppliers.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </SysSelect>
+        </label>
+        <div className="row three">
+          <label>
+            <span>Cobrado do cliente (R$, opcional)</span>
+            <input inputMode="decimal" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} />
+          </label>
+          <label>
+            <span>Pago ao fornecedor (R$, opcional)</span>
+            <input inputMode="decimal" value={cost} onChange={(event) => setCost(event.target.value)} />
+          </label>
+          <label className="sealedProfitField">
+            <span>Lucro da operação (R$)</span>
+            <input
+              inputMode="decimal"
+              value={shownProfit}
+              onChange={(event) => {
+                setProfitEdited(true);
+                setProfit(event.target.value);
+              }}
+            />
+          </label>
+        </div>
+        <small className="fieldHint">
+          Preencha o cobrado e o pago ao fornecedor para o lucro ser calculado, ou digite só o
+          lucro. É o lucro que entra no faturamento e no resultado.
+        </small>
+        <div className="row">
+          <label>
+            <span>Forma de pagamento</span>
+            <SysSelect value={payment} onChange={(event) => setPayment(event.target.value)}>
+              {[...standardPayments, "Outro"].map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </SysSelect>
+          </label>
+          <label>
+            <span>Lucro já recebido?</span>
+            <SysSelect value={received ? "yes" : "no"} onChange={(event) => setReceived(event.target.value === "yes")}>
+              <option value="yes">Sim</option>
+              <option value="no">Não, fica a receber</option>
+            </SysSelect>
+          </label>
+        </div>
+        {error ? <p className="crmOrderError" role="alert">{error}</p> : null}
+        <footer>
+          <button type="button" className="secondary" onClick={close}>
+            Cancelar
+          </button>
+          <button type="submit" className="primary">
+            {existing ? "Salvar alterações" : "Lançar venda"}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
+
 function InventoryProjection({ d }: { d: D }) {
   const inventoryCost = d.products.reduce(
     (sum, product) => sum + Math.max(0, product.stock) * product.cost,
@@ -16662,7 +16973,7 @@ function Form({
           { ...f, brand, name: parsedName.name },
           existingProduct?.id,
         );
-        const bottleNumber = Math.max(
+        const typedBottleNumber = Math.max(
           1,
           Math.round(
             Number(f.bottleNumber) ||
@@ -16671,6 +16982,20 @@ function Form({
               1,
           ),
         );
+        // Novo cadastro de um perfume que já existe (mesmo nome): continua a
+        // numeração dos frascos em vez de começar de novo no frasco nº 1.
+        const sameNameRecords = existingProduct
+          ? []
+          : x.products.filter(
+              (item) =>
+                normalizeSearch(productDisplayName(item)) ===
+                normalizeSearch(`${brand} ${parsedName.name}`),
+            );
+        const highestExisting = highestBottleNumber(sameNameRecords);
+        const bottleNumber =
+          sameNameRecords.length && typedBottleNumber <= highestExisting
+            ? highestExisting + 1
+            : typedBottleNumber;
         const previousHistory = existingProduct?.bottleHistory?.length
           ? [...existingProduct.bottleHistory]
           : normalizeBottleHistory(existingProduct || {}, bottleNumber);
