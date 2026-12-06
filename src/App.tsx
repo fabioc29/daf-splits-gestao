@@ -177,6 +177,9 @@ type L = {
   bottleNumber?: number;
   /** Preço unitário combinado (pedidos vindos do CRM). */
   unitPrice?: number;
+  /** Perfume do Fábio: nome do perfume (o item não é do estoque da DAF). O custo
+   * por ml combinado com o Fábio fica em unitCost e vira conta a pagar para ele. */
+  fabioPerfume?: string;
 };
 type Installment = { date: string; amount: number; paid?: boolean };
 type V = SourceIdentity & {
@@ -273,6 +276,8 @@ type B = {
   perfumeApc?: boolean;
   /** Cadastro escolhido no lançamento (recompra de um perfume que já existe). */
   perfumeProductId?: number;
+  /** Conta a pagar ao Fábio pelos perfumes dele vendidos neste pedido. */
+  fabioSaleId?: number;
 };
 type TeamMemberRole = "partner" | "employee";
 type TeamMember = {
@@ -890,6 +895,69 @@ function receivePerfumePurchase(
 
 function productDisplayName(product: P) {
   return `${product.brand} ${product.name}`.trim();
+}
+
+/** Perfume do acervo pessoal do Fábio vendido pela DAF (não é do estoque da DAF). */
+const FABIO_PRODUCT_ID = 0;
+const isFabioItem = (item: L) => typeof item.fabioPerfume === "string";
+
+/** Nome do item de uma venda (perfume do estoque ou perfume do Fábio). */
+function saleItemName(item: L, d: { products: P[] }, withBrand = true) {
+  if (isFabioItem(item)) return `Perfume do Fábio: ${item.fabioPerfume || "sem nome"}`;
+  const product = d.products.find((candidate) => candidate.id === item.productId);
+  if (!product) return "Perfume";
+  return withBrand ? `${product.brand} ${product.name}` : product.name;
+}
+
+/**
+ * Mantém a conta a pagar ao Fábio de um pedido: ml × valor por ml de cada perfume
+ * do Fábio. Venda cancelada ou sem perfume do Fábio remove a conta (se nada foi pago).
+ */
+function syncFabioPayable(x: D, saleId: number): D {
+  const sale = x.sales.find((item) => item.id === saleId);
+  const existing = x.purchases.find((purchase) => purchase.fabioSaleId === saleId);
+  const lines = sale && sale.status !== "cancelled" ? sale.items.filter(isFabioItem) : [];
+  const total = Math.round(
+    lines.reduce((sum, item) => sum + (Number(item.ml) || 0) * (Number(item.unitCost) || 0), 0) * 100,
+  ) / 100;
+  const paid = Math.max(0, Number(existing?.paid) || 0);
+  if (total <= 0) {
+    if (!existing) return x;
+    if (paid > 0) {
+      return {
+        ...x,
+        purchases: x.purchases.map((purchase) =>
+          purchase.id === existing.id ? { ...purchase, total: paid, description: `${purchase.description} (venda cancelada)` } : purchase,
+        ),
+      };
+    }
+    return { ...x, purchases: x.purchases.filter((purchase) => purchase.id !== existing.id) };
+  }
+  const fabio =
+    x.teamMembers.find((member) => member.role === "partner" && /f[aá]bio/i.test(member.name))?.name || "Fábio";
+  const description = `Perfume do Fábio · pedido #${orderNo(sale!.id)} · ${lines
+    .map((item) => `${item.fabioPerfume || "perfume"} ${item.ml} ml × ${brl(Number(item.unitCost) || 0)}/ml`)
+    .join(" + ")}`;
+  const purchase: B = {
+    ...(existing || ({} as B)),
+    id: existing?.id ?? x.purchases.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+    date: sale!.date,
+    supplier: fabio,
+    type: "Perfume do Fábio",
+    description,
+    qty: lines.length,
+    total,
+    payment: "À prazo",
+    paid: Math.min(paid, total),
+    installments: existing?.installments || [],
+    fabioSaleId: saleId,
+  };
+  return {
+    ...x,
+    purchases: existing
+      ? x.purchases.map((item) => (item.id === existing.id ? purchase : item))
+      : [purchase, ...x.purchases],
+  };
 }
 
 function resolveSaleProduct(
@@ -2949,7 +3017,8 @@ function normalizeData(stored: any): D {
       payment: marketplaceSale ? "À prazo" : s.payment,
       sent: Boolean(s.sent),
       status: s.status || "active",
-      sellerId: Number(s.sellerId) || undefined,
+      // Vendas de marketplace (TikTok Shop, Shopee) não são atribuídas a sócio.
+      sellerId: marketplaceSale ? undefined : Number(s.sellerId) || undefined,
       expenses: Number(s.expenses || 0),
       supplyOverrides: Object.fromEntries(
         Object.entries(s.supplyOverrides || {}).map(([name, qty]) => [
@@ -4036,12 +4105,14 @@ const HEALTH_ZONES = [
  * Saúde da empresa no período, comparada com todo o histórico (todos os meses
  * fechados anteriores ao período), e não só com o mês anterior.
  */
-function companyHealth(d: D, rangeStart: string, rangeEnd: string, metrics: PeriodMetrics) {
+function companyHealth(d: D, rangeStart: string, rangeEnd: string, fullMetrics: PeriodMetrics) {
   const now = today();
   const effectiveEnd = rangeEnd > now ? now : rangeEnd;
   const days = Math.max(1, (daysSince(rangeStart, effectiveEnd) ?? 0) + 1);
-  const dailyRevenue = metrics.gross / days;
-  const dailyOrders = metrics.orders / days;
+  // A operação de decantes é medida sem os perfumes lacrados (eles lançam só o
+  // lucro, com margem de 100%, e distorceriam a margem e o ritmo).
+  const ops: D = { ...d, sales: d.sales.filter((sale) => !sale.sealedResale) };
+  const metrics = rangeMetrics(ops, rangeStart, rangeEnd);
 
   // Meses fechados antes do período (até 24), com vendas.
   const firstSale = d.sales
@@ -4052,7 +4123,7 @@ function companyHealth(d: D, rangeStart: string, rangeEnd: string, metrics: Peri
   if (firstSale) {
     let month = shiftMonthKey(rangeStart.slice(0, 7), -1);
     for (let guard = 0; guard < 24 && month >= firstSale; guard++) {
-      const monthMetrics = rangeMetrics(d, `${month}-01`, `${month}-${String(monthDays(month)).padStart(2, "0")}`);
+      const monthMetrics = rangeMetrics(ops, `${month}-01`, `${month}-${String(monthDays(month)).padStart(2, "0")}`);
       if (monthMetrics.gross > 0) {
         history.push({
           month,
@@ -4072,6 +4143,12 @@ function companyHealth(d: D, rangeStart: string, rangeEnd: string, metrics: Peri
   const recent = history.slice(0, 3);
   const older = history.slice(3, 6);
   const avg = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
+  // Ritmo do período com "amortecimento": nos primeiros dias, poucas vendas fariam a
+  // média diária disparar e depois despencar. Somamos 7 dias no ritmo típico da loja,
+  // então cada venda nova só aumenta a nota de faturamento e de pedidos.
+  const PRIOR_DAYS = histDaily > 0 ? 7 : 0;
+  const dailyRevenue = (metrics.gross + histDaily * PRIOR_DAYS) / (days + PRIOR_DAYS);
+  const dailyOrders = (metrics.orders + histOrders * PRIOR_DAYS) / (days + PRIOR_DAYS);
 
   const factors: HealthFactor[] = [];
   const pct = (value: number) => `${(value * 100).toFixed(0)}%`;
@@ -4131,14 +4208,13 @@ function companyHealth(d: D, rangeStart: string, rangeEnd: string, metrics: Peri
     }, 0);
   const monthlyBase = Math.max(1, histDaily * 30 || metrics.gross);
   const overdueRatio = overdue / monthlyBase;
+  // Só o que está vencido pesa: venda nova "a receber" dentro do prazo é normal.
   factors.push({
     key: "receivables",
     label: "Recebimento",
     weight: 10,
-    score:
-      scoreFromPoints(receivedRatio, [[0.4, 0], [0.6, 40], [0.8, 75], [0.95, 100]]) * 0.6 +
-      scoreFromPoints(-overdueRatio, [[-0.3, 0], [-0.15, 40], [-0.05, 80], [0, 100]]) * 0.4,
-    detail: `${pct(receivedRatio)} recebido · ${brl(overdue)} vencido`,
+    score: scoreFromPoints(-overdueRatio, [[-0.3, 0], [-0.15, 40], [-0.05, 80], [0, 100]]),
+    detail: `${brl(overdue)} vencido (${pct(overdueRatio)} de um mês típico) · ${pct(receivedRatio)} do período já recebido`,
   });
 
   // 6) Resultado operacional do período.
@@ -4146,17 +4222,17 @@ function companyHealth(d: D, rangeStart: string, rangeEnd: string, metrics: Peri
     key: "result",
     label: "Resultado do período",
     weight: 10,
-    score: metrics.profit > 0 ? 100 : metrics.profit === 0 ? 50 : 0,
-    detail: `lucro estimado de ${brl(metrics.profit)}`,
+    score: fullMetrics.profit > 0 ? 100 : fullMetrics.profit === 0 ? 50 : 0,
+    detail: `lucro estimado de ${brl(fullMetrics.profit)}`,
   });
 
-  let score = metrics.gross
+  let score = fullMetrics.gross
     ? Math.round(factors.reduce((sum, factor) => sum + factor.score * factor.weight, 0) / 100)
     : 0;
   // Travas: um período muito abaixo do histórico ou no prejuízo não fica "bom".
   if (histDaily > 0 && revenueRatio < 0.4) score = Math.min(score, 19);
   else if (histDaily > 0 && revenueRatio < 0.6) score = Math.min(score, 39);
-  if (metrics.profit < 0) score = Math.min(score, 39);
+  if (fullMetrics.profit < 0) score = Math.min(score, 39);
   score = Math.max(0, Math.min(100, score));
   const zone = HEALTH_ZONES.find((item) => score <= item.max) || HEALTH_ZONES[HEALTH_ZONES.length - 1];
   return { score, zone, factors, months: history.length };
@@ -4742,7 +4818,9 @@ function PartnerRanking({
   );
   const ranking = partners
     .map((partner, index) => {
-      const partnerSales = sales.filter((sale) => sale.sellerId === partner.id);
+      const partnerSales = sales.filter(
+        (sale) => sale.sellerId === partner.id && !isMarketplaceSale(sale),
+      );
       const revenue = partnerSales.reduce(
         (sum, sale) => sum + Math.max(0, Number(sale.total) || 0),
         0,
@@ -5544,14 +5622,19 @@ function Sales({
       ))
     )
       return;
-    set((x: D) => ({
-      ...x,
-      products: restoreStock(x, s),
-      supplies: moveSupplyStock(x.supplies, s, 1),
-      sales: x.sales.map((v) =>
-        v.id === s.id ? { ...v, status: "cancelled" } : v,
+    set((x: D) =>
+      syncFabioPayable(
+        {
+          ...x,
+          products: restoreStock(x, s),
+          supplies: moveSupplyStock(x.supplies, s, 1),
+          sales: x.sales.map((v) =>
+            v.id === s.id ? { ...v, status: "cancelled" } : v,
+          ),
+        },
+        s.id,
       ),
-    }));
+    );
     notify?.("Venda cancelada e estoque devolvido.");
   }
   async function remove(s: V) {
@@ -5568,6 +5651,10 @@ function Sales({
           ? x.supplies
           : moveSupplyStock(x.supplies, s, 1),
       sales: x.sales.filter((v) => v.id !== s.id),
+      // Conta a pagar ao Fábio deste pedido: sai se ainda não foi paga.
+      purchases: x.purchases.filter(
+        (purchase) => purchase.fabioSaleId !== s.id || Math.max(0, Number(purchase.paid) || 0) > 0,
+      ),
     }));
     notify?.("Venda excluída.");
   }
@@ -5675,7 +5762,7 @@ function Sales({
                 ))}
                 {s.items.map((x, i) => (
                   <small key={i}>
-                    {d.products.find((p) => p.id === x.productId)?.name} —{" "}
+                    {saleItemName(x, d, false)} —{" "}
                     {x.ml} ml{x.isApc ? " · APC" : ""}
                   </small>
                 ))}
@@ -6095,7 +6182,7 @@ function Prepare({
                   </small>
                 ) : null}
                 {items.map(({ sale, item }, index) => {
-                  const label = `${d.products.find((p) => p.id === item.productId)?.name || "Perfume"} — ${item.ml} ml${item.isApc ? " · APC" : ""}`;
+                  const label = `${saleItemName(item, d, false)} — ${item.ml} ml${item.isApc ? " · APC" : ""}`;
                   if (!itemChecklist)
                     return <small key={`${sale.id}-${index}`}>{label}</small>;
                   const itemIndex = sale.items.indexOf(item);
@@ -6483,11 +6570,8 @@ function Shipping({
         ref_id: orderNo(labelSale.id),
         integration: "DAF Splits",
         produtos: labelSale.items.map((item) => {
-          const product = d.products.find(
-            (candidate) => candidate.id === item.productId,
-          );
           return {
-            nome: `${product ? product.brand + " " + product.name : "Perfume"} · ${item.ml} ml${item.isApc ? " · APC" : ""}`,
+            nome: `${saleItemName(item, d)} · ${item.ml} ml${item.isApc ? " · APC" : ""}`,
             quantidade: 1,
             preco: Number(averagePrice.toFixed(2)),
           };
@@ -6613,7 +6697,7 @@ function Shipping({
                       {sale.items
                         .map(
                           (item) =>
-                            `${d.products.find((product) => product.id === item.productId)?.name} — ${item.ml} ml`,
+                            `${saleItemName(item, d, false)} — ${item.ml} ml`,
                         )
                         .join(" · ")}
                     </small>
@@ -7423,11 +7507,8 @@ function MandaBem({
         ref_id: orderNo(sale.id),
         integration: "DAF Splits",
         produtos: sale.items.map((item) => {
-          const product = d.products.find(
-            (candidate) => candidate.id === item.productId,
-          );
           return {
-            nome: `${product ? product.brand + " " + product.name : "Perfume"} · ${item.ml} ml${item.isApc ? " · APC" : ""}`,
+            nome: `${saleItemName(item, d)} · ${item.ml} ml${item.isApc ? " · APC" : ""}`,
             quantidade: 1,
             preco: Number(averagePrice.toFixed(2)),
           };
@@ -15790,7 +15871,7 @@ function ProfitControl({
       const unitCost = Number(item.unitCost ?? product?.cost ?? 0);
       return {
         key: `${item.productId}-${index}`,
-        name: product?.name || `Perfume ${index + 1}`,
+        name: isFabioItem(item) ? saleItemName(item, d) : product?.name || `Perfume ${index + 1}`,
         ml,
         unitCost,
         total: ml * unitCost,
@@ -15982,11 +16063,14 @@ function ProfitControl({
           set((state: D) => {
             let supplies = moveSupplyStock(state.supplies, editingSale, 1);
             supplies = moveSupplyStock(supplies, updatedSale, -1);
-            return {
-              ...state,
-              supplies,
-              sales: state.sales.map((sale) => sale.id === updatedSale.id ? updatedSale : sale),
-            };
+            return syncFabioPayable(
+              {
+                ...state,
+                supplies,
+                sales: state.sales.map((sale) => sale.id === updatedSale.id ? updatedSale : sale),
+              },
+              updatedSale.id,
+            );
           });
           setEditingSale(null);
           notify(`Custos do pedido #${orderNo(updatedSale.id)} atualizados.`);
@@ -16028,7 +16112,7 @@ function SaleCostEditor({ sale, d, close, save }: { sale: V; d: D; close: () => 
         </div>
         <Choices label="Frete pago pelo" a={["Cliente", "DAF"]} v={freightPayer === "daf" ? "DAF" : "Cliente"} set={(value) => setFreightPayer(value === "DAF" ? "daf" : "client")} />
         {freightPayer === "daf" ? <label><span>Valor do frete</span><input type="number" min="0" step="0.01" value={freightCost} onChange={(e) => setFreightCost(parseDecimal(e.target.value))} /></label> : null}
-        <div className="costEditorSection"><h3>Custo dos perfumes</h3>{sale.items.map((item, index) => <label key={`${item.productId}-${index}`}><span>{d.products.find((product) => product.id === item.productId)?.name || `Perfume ${index + 1}`} — {item.ml} ml · custo por ml</span><input type="number" min="0" step="0.01" value={unitCosts[index] || 0} onChange={(e) => setUnitCosts((current) => { const next = [...current]; next[index] = parseDecimal(e.target.value); return next; })} /></label>)}</div>
+        <div className="costEditorSection"><h3>Custo dos perfumes</h3>{sale.items.map((item, index) => <label key={`${item.productId}-${index}`}><span>{isFabioItem(item) ? saleItemName(item, d) : d.products.find((product) => product.id === item.productId)?.name || `Perfume ${index + 1}`} — {item.ml} ml · custo por ml</span><input type="number" min="0" step="0.01" value={unitCosts[index] || 0} onChange={(e) => setUnitCosts((current) => { const next = [...current]; next[index] = parseDecimal(e.target.value); return next; })} /></label>)}</div>
         <div className="costEditorSection"><h3>Insumos e suprimentos</h3>{supplyOptions.map(({ name }) => <label key={name}><span>{name}</span><input type="number" min="0" step="1" value={supplyQuantities[name] || 0} onChange={(e) => setSupplyQuantities((current) => ({ ...current, [name]: Math.max(0, parseDecimal(e.target.value)) }))} /></label>)}</div>
         <div className="costEditorSummary"><span>Perfumes <b>{brl(perfumeCost)}</b></span><span>Insumos <b>{brl(supplyCost)}</b></span><span>Despesas totais <b>{brl(totalExpenses)}</b></span><span>Lucro estimado <b>{brl(profit)}</b></span></div>
         <footer><button type="button" onClick={close}>Cancelar</button><button className="primary">Salvar custos</button></footer>
@@ -16494,6 +16578,9 @@ function Form({
     [apcLines, setApcLines] = useState<boolean[]>(
       existingSale?.items.map((item) => Boolean(item.isApc)) || [],
     ),
+    [fabioLines, setFabioLines] = useState<boolean[]>(
+      existingSale?.items.map((item) => isFabioItem(item)) || [],
+    ),
     [kind, setKind] = useState("Perfume"),
     [newSupplier, setNewSupplier] = useState(false),
     [newClient, setNewClient] = useState(false),
@@ -16765,6 +16852,7 @@ function Form({
     >();
 
     for (let lineIndex = 0; lineIndex < lines; lineIndex += 1) {
+      if (fabioLines[lineIndex]) continue;
       const typedProduct = String(
         (
           form.elements.namedItem(
@@ -16983,9 +17071,21 @@ function Form({
       }
     }
     if (isSale && !isOldSale) {
+      const missingFabio = Array.from({ length: lines }, (_, i) => i).find(
+        (i) =>
+          fabioLines[i] &&
+          (!String(f["fabioName" + i] || "").trim() || !(parseDecimal(f["fabioCost" + i]) > 0)),
+      );
+      if (missingFabio !== undefined) {
+        void showAlert(
+          `No perfume ${missingFabio + 1} (Perfume do Fábio), informe qual perfume é e o valor por ml a pagar ao Fábio.`,
+        );
+        return;
+      }
       const invalid = Array.from({ length: lines }, (_, i) =>
         String(f["productName" + i] || ""),
       ).find((typed, index) =>
+        !fabioLines[index] &&
         !resolveSaleProduct(d.products, typed, {
           preferredId: existingSale?.items[index]?.productId,
           preferApc: Boolean(apcLines[index]),
@@ -17015,7 +17115,7 @@ function Form({
       setStockWarnings({});
 
       const apcProducts = Array.from({ length: lines }, (_, i) => {
-        if (!apcLines[i]) return null;
+        if (!apcLines[i] || fabioLines[i]) return null;
         const typed = String(f["productName" + i] || "");
         return resolveSaleProduct(d.products, typed, {
           preferredId: existingSale?.items[i]?.productId,
@@ -17064,7 +17164,7 @@ function Form({
       return;
     }
 
-    if (isSale && !isOldSale && !existingSale && !sellerIdRef.current) {
+    if (isSale && !isOldSale && !isMarketplace && !existingSale && !sellerIdRef.current) {
       setSellerPromptOpen(true);
       return;
     }
@@ -17612,7 +17712,17 @@ function Form({
         ? getPreparationStatus(pendingPreparationSale)
         : undefined;
 
-      const items = Array.from({ length: lines }, (_, i) => {
+      const items = Array.from({ length: lines }, (_, i): L => {
+        if (fabioLines[i]) {
+          return {
+            productId: FABIO_PRODUCT_ID,
+            ml: parseDecimal(f["ml" + i]),
+            isApc: false,
+            unitCost: Math.max(0, parseDecimal(f["fabioCost" + i])),
+            bottleNumber: 1,
+            fabioPerfume: String(f["fabioName" + i] || "").trim().slice(0, 160),
+          };
+        }
         const typed = String(f["productName" + i] || "");
         const product = resolveSaleProduct(x.products, typed, {
           preferredId: existingSale?.items[i]?.productId,
@@ -17668,11 +17778,12 @@ function Form({
           existingSale?.accumulatingDecants ||
           inheritedPreparationStatus === "accumulating",
         status: existingSale?.status || "active",
-        sellerId:
-          existingSale?.sellerId ||
-          sellerIdRef.current ||
-          selectedSellerId ||
-          undefined,
+        sellerId: isMarketplace
+          ? undefined
+          : existingSale?.sellerId ||
+            sellerIdRef.current ||
+            selectedSellerId ||
+            undefined,
         expenses: existingSale?.expenses || 0,
         supplyOverrides,
         channel: isMarketplace ? "marketplace" : "direct",
@@ -17716,15 +17827,18 @@ function Form({
         supplies = moveSupplyStock(supplies, existingSale, 1);
       }
       supplies = moveSupplyStock(supplies, sale, -1);
-      return {
-        ...x,
-        clients,
-        sales: existingSale
-          ? x.sales.map((v) => (v.id === sale.id ? sale : v))
-          : [sale, ...x.sales],
-        products,
-        supplies,
-      };
+      return syncFabioPayable(
+        {
+          ...x,
+          clients,
+          sales: existingSale
+            ? x.sales.map((v) => (v.id === sale.id ? sale : v))
+            : [sale, ...x.sales],
+          products,
+          supplies,
+        },
+        sale.id,
+      );
     });
     close();
   }
@@ -17928,13 +18042,67 @@ function Form({
               </div>
             )}{" "}
             {Array.from({ length: lines }, (_, i) => (
-              <div className="row item" key={i}>
-                <ProductSearch
-                  index={i}
-                  products={saleSelectableProducts}
-                  value={existingSale?.items[i]?.productId}
-                  onChange={handleSaleProductChange}
-                />
+              <div className={"row item" + (fabioLines[i] ? " fabioItem" : "")} key={i}>
+                {fabioLines[i] ? (
+                  <div className="fabioPerfumeFields">
+                    <label>
+                      <span>Perfume {i + 1} · Perfume do Fábio</span>
+                      <input
+                        name={"fabioName" + i}
+                        defaultValue={existingSale?.items[i]?.fabioPerfume || ""}
+                        placeholder="Qual perfume do Fábio?"
+                        maxLength={160}
+                        required
+                      />
+                    </label>
+                    <label>
+                      <span>Valor por ml ao Fábio (R$)</span>
+                      <input
+                        name={"fabioCost" + i}
+                        inputMode="decimal"
+                        defaultValue={
+                          existingSale?.items[i] && isFabioItem(existingSale.items[i])
+                            ? String(existingSale.items[i].unitCost ?? "")
+                            : ""
+                        }
+                        placeholder="Ex.: 10"
+                        required
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="fabioSwitchBack"
+                      onClick={() =>
+                        setFabioLines((current) => {
+                          const next = [...current];
+                          next[i] = false;
+                          return next;
+                        })
+                      }
+                    >
+                      Trocar por perfume da DAF
+                    </button>
+                  </div>
+                ) : (
+                  <ProductSearch
+                    index={i}
+                    products={saleSelectableProducts}
+                    value={existingSale?.items[i]?.productId}
+                    onChange={handleSaleProductChange}
+                    onSelectFabio={() => {
+                      setFabioLines((current) => {
+                        const next = [...current];
+                        next[i] = true;
+                        return next;
+                      });
+                      setApcLines((current) => {
+                        const next = [...current];
+                        next[i] = false;
+                        return next;
+                      });
+                    }}
+                  />
+                )}
                 <div className="volumeApc">
                   <div className="saleVolumeField">
                     <Field
@@ -17957,6 +18125,8 @@ function Form({
                     type="button"
                     className={apcLines[i] ? "apcButton active" : "apcButton"}
                     aria-pressed={Boolean(apcLines[i])}
+                    disabled={Boolean(fabioLines[i])}
+                    hidden={Boolean(fabioLines[i])}
                     onClick={() =>
                       setApcLines((current) => {
                         const next = [...current];
@@ -17986,6 +18156,7 @@ function Form({
         onClick={() => {
           setLines((n) => Math.max(1, n - 1));
           setApcLines((current) => current.slice(0, -1));
+          setFabioLines((current) => current.slice(0, lines - 1));
           setSaleVolumes((current) => current.slice(0, -1));
         }}
       >
@@ -19435,11 +19606,14 @@ function ProductSearch({
   products,
   value,
   onChange,
+  onSelectFabio,
 }: {
   index: number;
   products: P[];
   value?: number;
   onChange?: () => void;
+  /** Mostra a opção "Perfume do Fábio" (acervo pessoal, fora do estoque e do catálogo). */
+  onSelectFabio?: () => void;
 }) {
   const selected = useMemo(
     () => products.find((product) => product.id === value),
@@ -19514,6 +19688,23 @@ function ProductSearch({
       </div>
       {open ? (
         <div className="saleProductSearchPopover">
+          {onSelectFabio ? (
+            <button
+              type="button"
+              className="fabioPerfumeOption"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setOpen(false);
+                onSelectFabio();
+              }}
+            >
+              <span>
+                <b>Perfume do Fábio</b>
+                <small>Acervo pessoal · não sai do estoque da DAF · vira conta a pagar ao Fábio</small>
+              </span>
+              <em className="available">Sem limite de ml</em>
+            </button>
+          ) : null}
           {filteredProducts.map((product) => (
             <button
               type="button"
@@ -19695,7 +19886,9 @@ function History({ id, d, close }: { id: number; d: D; close: () => void }) {
         );
         return product
           ? product.brand + " " + product.name
-          : sale.description || "";
+          : isFabioItem(item)
+            ? saleItemName(item, d)
+            : sale.description || "";
       })
       .join(" ");
     return (
@@ -19900,7 +20093,7 @@ const apcCount = completedSales.reduce(
                             <small key={index}>
                               {product
                                 ? product.brand + " " + product.name
-                                : "Perfume"}{" "}
+                                : saleItemName(item, d)}{" "}
                               — {item.ml} ml
                               {item.isApc ? " · APC" : ""}
                             </small>
