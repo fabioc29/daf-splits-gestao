@@ -18099,3 +18099,48 @@ select.sysInvalid {
     grid-column: 1 / -1;
   }
 }
+
+/* Venda: Perfume do Fábio */
+.saleProductSearchPopover .fabioPerfumeOption {
+  border-bottom: 1px dashed color-mix(in srgb, var(--gold) 45%, transparent) !important;
+  background: var(--accent-soft) !important;
+}
+.saleProductSearchPopover .fabioPerfumeOption b {
+  color: var(--gold) !important;
+}
+.fabioPerfumeFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.fabioPerfumeFields label {
+  display: grid;
+  gap: 6px;
+}
+.fabioPerfumeFields label span {
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 800;
+}
+.fabioPerfumeFields .fabioSwitchBack {
+  grid-column: 1 / -1;
+  justify-self: start;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (max-width: 700px) {
+  .fabioPerfumeFields {
+    grid-template-columns: 1fr;
+  }
+}
