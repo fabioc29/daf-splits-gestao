@@ -26,4 +26,5 @@ build daf_crm_after 1
 python3 supabase/tests/crm_feed_compat.py daf_crm_before daf_crm_after
 $P -d daf_crm_after -f supabase/tests/crm_orders_tests.sql
 bash supabase/tests/crm_orders_concurrency.sh daf_crm_after
+bash supabase/tests/crm_tracking_feed.sh daf_crm_after
 echo "TODOS OS TESTES PASSARAM"
