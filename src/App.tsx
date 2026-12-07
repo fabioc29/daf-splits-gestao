@@ -6,6 +6,7 @@ import { readState, newIdentities, StateConflict } from "./crm/state-persistence
 import { FabioStateWriter } from "./crm/fabio-persistence";
 import { LocalRecovery, optionalLocalGet, optionalLocalSet, optionalLocalRemove } from "./crm/local-recovery";
 import { CRMFeedPanel } from "./crm/CRMFeedPanel";
+import { normalizeTrackingCode, trackingAllowed, withTrackingCode } from "./sales/tracking";
 import {
   listOrderRequests,
   orderErrorMessage,
@@ -5780,6 +5781,21 @@ function Sales({
                 {s.marketplaceFee ? (
                   <small>Taxa: {brl(s.marketplaceFee)}</small>
                 ) : null}
+                {set ? (
+                  <TrackingEditor
+                    sale={s}
+                    onSave={(code) => {
+                      saveSaleTracking(set, s.id, code);
+                      notify?.(
+                        code
+                          ? `Rastreio do pedido #${orderNo(s.id)} salvo: ${code}.`
+                          : `Rastreio do pedido #${orderNo(s.id)} removido.`,
+                      );
+                    }}
+                  />
+                ) : s.mandaBem?.tracking && trackingAllowed(s) ? (
+                  <small>Rastreio: {s.mandaBem.tracking}</small>
+                ) : null}
               </td>
               <td>
                 {brl(s.total)}
@@ -5874,6 +5890,104 @@ function saleOriginBadge(s: V) {
 function saleShippingLabel(s: V) {
   if (isMarketplaceSale(s)) return "";
   return String(s.shippingMethod || "").trim();
+}
+
+// ─── Código de rastreio manual ───────────────────────────────────────────────
+
+/** Grava o código de rastreio de uma venda (sale.mandaBem.tracking, lido pelo CRM). */
+function saveSaleTracking(set: any, saleId: number, code: string | null) {
+  set((x: D) => ({
+    ...x,
+    sales: x.sales.map((sale) => (sale.id === saleId ? withTrackingCode(sale, code) : sale)),
+  }));
+}
+
+function TrackingEditor({
+  sale,
+  onSave,
+  label,
+}: {
+  sale: V;
+  onSave: (code: string | null) => void;
+  label?: string;
+}) {
+  const current = sale.mandaBem?.tracking || "";
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(current);
+  const [error, setError] = useState("");
+  if (!trackingAllowed(sale) || sale.status === "cancelled") return null;
+  function start() {
+    setValue(current);
+    setError("");
+    setEditing(true);
+  }
+  function save() {
+    const parsed = normalizeTrackingCode(value);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    if ((parsed.code || "") !== current) onSave(parsed.code);
+    setEditing(false);
+  }
+  if (!editing) {
+    return current ? (
+      <span className="trackingChip">
+        <Truck />
+        <span>
+          {label ? <small>{label}</small> : null}
+          <b title="Código de rastreio">{current}</b>
+        </span>
+        <button type="button" onClick={start} aria-label={`Corrigir o código de rastreio ${current}`}>
+          <Pencil />
+        </button>
+      </span>
+    ) : (
+      <button type="button" className="trackingAddButton" onClick={start}>
+        <Plus /> Código de rastreio{label ? ` ${label}` : ""}
+      </button>
+    );
+  }
+  return (
+    <span className="trackingEditor">
+      <label>
+        <span>Código de rastreio{label ? ` ${label}` : ""}</span>
+        <input
+          value={value}
+          autoFocus
+          maxLength={60}
+          placeholder="Ex.: QX123456789BR"
+          aria-invalid={Boolean(error)}
+          onChange={(event) => {
+            setValue(event.target.value);
+            setError("");
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              save();
+            }
+            if (event.key === "Escape") setEditing(false);
+          }}
+        />
+      </label>
+      <span className="trackingEditorActions">
+        <button type="button" className="trackingSave" onClick={save}>
+          Salvar
+        </button>
+        <button type="button" className="trackingCancel" onClick={() => setEditing(false)}>
+          Cancelar
+        </button>
+      </span>
+      {error ? (
+        <small className="trackingError" role="alert">
+          {error}
+        </small>
+      ) : (
+        <small className="trackingHint">Deixe vazio para tirar o rastreio.</small>
+      )}
+    </span>
+  );
 }
 
 function Prepare({
@@ -6201,6 +6315,23 @@ function Prepare({
                     </label>
                   );
                 })}
+                <span className="prepareTracking">
+                  {group.sales.map((sale) => (
+                    <TrackingEditor
+                      key={sale.id}
+                      sale={sale}
+                      label={group.sales.length > 1 ? `· #${orderNo(sale.id)}` : undefined}
+                      onSave={(code) => {
+                        saveSaleTracking(set, sale.id, code);
+                        notify(
+                          code
+                            ? `Rastreio do pedido #${orderNo(sale.id)} salvo: ${code}.`
+                            : `Rastreio do pedido #${orderNo(sale.id)} removido.`,
+                        );
+                      }}
+                    />
+                  ))}
+                </span>
               </span>
               <div className="prepareBadges">
                 {shippingMethods.length ? (
