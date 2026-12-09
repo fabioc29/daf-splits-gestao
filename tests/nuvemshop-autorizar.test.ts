@@ -55,6 +55,17 @@ test('authorization binds the browser and exact store, before encrypting the ins
     return Response.json(true);
   });
 
+  const form = await setup.fetch(new Request(route));
+  assert.equal(form.status, 200);
+  assert.equal(form.headers.get('referrer-policy'), 'same-origin');
+
+  const crossOrigin = await setup.fetch(new Request(route, {
+    method: 'POST', headers: { Origin: 'https://outra-loja.test' },
+    body: new URLSearchParams({ setup_key: env.DAF_NUVEMSHOP_SETUP_KEY }),
+  }));
+  assert.equal(crossOrigin.status, 400);
+  assert.equal(upstream.mock.callCount(), 0);
+
   const start = await setup.fetch(new Request(route, {
     method: 'POST', headers: { Origin: origin }, body: new URLSearchParams({ setup_key: env.DAF_NUVEMSHOP_SETUP_KEY }),
   }));
