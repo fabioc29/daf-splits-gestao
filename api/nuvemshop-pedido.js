@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { getNuvemshopInstallation, nuvemshopApi, nuvemshopIdentifier as identifier, nuvemshopRpc,
+  nuvemshopUserAgent, openNuvemshopToken } from '../lib/nuvemshop-instalacao.js';
 
-const orderApi = 'https://api.nuvemshop.com.br/2026-11';
-const identifier = /^[1-9]\d{0,14}$/;
 const skuPattern = /^DAF-([1-9]\d{0,14})-(D(?:2|3|5|7|10|15|20)|A[1-9]\d{0,3})$/;
 
 export default {
@@ -10,11 +10,13 @@ export default {
       return new Response(null, { status: 405, headers: { Allow: 'POST' } });
     }
 
-    const { DAF_NUVEMSHOP_STORE_ID: storeId, DAF_NUVEMSHOP_APP_SECRET: appSecret,
-      DAF_NUVEMSHOP_ACCESS_TOKEN: accessToken, VITE_SUPABASE_URL: supabaseUrl,
+    const { DAF_NUVEMSHOP_APP_SECRET: appSecret, DAF_NUVEMSHOP_APP_ID: appId,
+      DAF_NUVEMSHOP_STORE_DOMAIN: domain, VITE_SUPABASE_URL: supabaseUrl,
       DAF_NUVEMSHOP_RPC_KEY: rpcKey } = process.env;
-    if (process.env.DAF_NUVEMSHOP_STOCK_ENABLED !== 'true' || !identifier.test(storeId || '') ||
-      !appSecret || !accessToken || !supabaseUrl || !rpcKey) {
+    let { DAF_NUVEMSHOP_STORE_ID: storeId, DAF_NUVEMSHOP_ACCESS_TOKEN: accessToken } = process.env;
+    const hasConfiguredToken = identifier.test(storeId || '') && Boolean(accessToken);
+    if (process.env.DAF_NUVEMSHOP_STOCK_ENABLED !== 'true' || !appSecret || !supabaseUrl || !rpcKey ||
+      (!hasConfiguredToken && (!identifier.test(appId || '') || !domain))) {
       return Response.json({ status: 'disabled' }, { status: 503 });
     }
 
@@ -35,15 +37,25 @@ export default {
     } catch {
       return new Response(null, { status: 400 });
     }
-    if (String(event?.store_id) !== storeId) return new Response(null, { status: 403 });
-    if (event.event !== 'order/paid') return new Response(null, { status: 204 });
+    const eventStoreId = String(event?.store_id);
+    if (!identifier.test(eventStoreId) || (hasConfiguredToken && eventStoreId !== storeId)) {
+      return new Response(null, { status: 403 });
+    }
+    if (event?.event !== 'order/paid') return new Response(null, { status: 204 });
     const orderId = String(event.id);
     if (!identifier.test(orderId)) return new Response(null, { status: 400 });
 
     try {
+      if (!hasConfiguredToken) {
+        const installation = await getNuvemshopInstallation(supabaseUrl, rpcKey, appId, domain);
+        if (!installation) return Response.json({ status: 'disabled' }, { status: 503 });
+        storeId = String(installation.storeId);
+        if (eventStoreId !== storeId) return new Response(null, { status: 403 });
+        accessToken = openNuvemshopToken(installation.tokenCiphertext, appSecret, appId, storeId);
+      }
       const fields = 'id,store_id,status,payment_status,storefront,products';
-      const orderResponse = await fetch(`${orderApi}/${storeId}/orders/${orderId}?fields=${fields}`, {
-        headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'DAF Splits (https://www.dafsplits.com.br)' },
+      const orderResponse = await fetch(`${nuvemshopApi}/${storeId}/orders/${orderId}?fields=${fields}`, {
+        headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': nuvemshopUserAgent },
         redirect: 'error',
         signal: AbortSignal.timeout(4000),
       });
@@ -67,15 +79,9 @@ export default {
         return { sku, quantity: Number(quantity) };
       });
 
-      const result = await fetch(new URL('/rest/v1/rpc/daf_apply_nuvemshop_stock', supabaseUrl), {
-        method: 'POST',
-        headers: { apikey: rpcKey, Authorization: `Bearer ${rpcKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_store_id: storeId, p_order_id: orderId, p_lines: lines }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(4000),
+      const status = await nuvemshopRpc(supabaseUrl, rpcKey, 'daf_apply_nuvemshop_stock', {
+        p_store_id: storeId, p_order_id: orderId, p_lines: lines,
       });
-      if (!result.ok) throw new Error('stock_rpc_failed');
-      const status = await result.json();
       if (status === 'applied' || status === 'duplicate') return Response.json({ status });
       if (!['unmapped', 'insufficient_stock'].includes(status)) throw new Error('unexpected_stock_result');
       console.warn('DAF Nuvemshop stock pending', { storeId, orderId, status });
