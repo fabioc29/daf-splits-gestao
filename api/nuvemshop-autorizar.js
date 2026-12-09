@@ -66,6 +66,8 @@ export default {
     if (!query.has('code') && !query.has('state') && !query.has('error')) {
       return respond(authorizeForm, 200, {
         'Content-Type': 'text/html; charset=utf-8',
+        // Browsers send a null Origin for form POSTs served with no-referrer.
+        'Referrer-Policy': 'same-origin',
         'Content-Security-Policy': `default-src 'none'; form-action 'self' https://${domain}; frame-ancestors 'none'; base-uri 'none'`,
       });
     }
