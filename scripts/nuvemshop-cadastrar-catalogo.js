@@ -99,7 +99,7 @@ export async function importCatalog(source, products, visibleCategories, toName,
     names.set(entry.handle, group);
   }
   const stats = { total: entries.length, created: 0, verifiedExisting: 0, updatedVariants: 0,
-    newVariants: 0, unpriced: entries.filter(entry => !entry.variants.length).length,
+    newVariants: 0, unpriced: 0,
     visibleUnchanged: [], sourceDuplicates: [], skippedDuplicates: [], conflicts: [], failures: [] };
   const selectedIds = new Set();
   for (const group of names.values()) {
@@ -117,6 +117,7 @@ export async function importCatalog(source, products, visibleCategories, toName,
 
   for (const entry of entries) {
     if (!selectedIds.has(entry.id)) continue;
+    if (!entry.variants.length) stats.unpriced++;
     const matches = matchExisting(entry, products, toName);
     if (matches.length > 1 || matches.some(product => (product.variants ?? []).some(
       variant => skuId(variant) && !entry.ids.has(skuId(variant))))) {
@@ -146,10 +147,13 @@ export async function importCatalog(source, products, visibleCategories, toName,
       }
 
       const existingVariants = matched.variants ?? [];
+      // The original Glorious draft had the 5 ml and 10 ml SKUs on other volumes.
+      const previouslyMisassigned = entry.id === '1795016224857' && matched.id === 386716419;
       const proposedUpdates = entry.variants.map(variant => ({
         variant,
-        candidates: existingVariants.filter(candidate => candidate.sku === variant.sku ||
-          slug(toName(candidate.values?.[0])) === slug(variant.values[0].pt)),
+        candidates: existingVariants.filter(candidate =>
+          slug(toName(candidate.values?.[0])) === slug(variant.values[0].pt) ||
+          (!previouslyMisassigned && candidate.sku === variant.sku)),
       }));
       if (proposedUpdates.some(({ candidates, variant }) =>
         candidates.length > 1 || candidates.some(candidate => candidate.sku &&
