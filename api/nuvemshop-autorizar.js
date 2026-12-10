@@ -6,6 +6,7 @@ import {
 
 const cookieName = '__Host-daf-nuvemshop-state';
 const cookieAttributes = 'Path=/; Secure; HttpOnly; SameSite=Lax';
+const allowedScopes = new Set(['read_orders', 'read_products', 'write_products']);
 const authorizeForm = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conectar Nuvemshop</title>
 <h1>Conectar Nuvemshop à DAF Gestão</h1><form method="post" action="/api/nuvemshop-autorizar">
 <label>Chave de configuração <input type="password" name="setup_key" autocomplete="off" required></label>
@@ -90,14 +91,30 @@ export default {
         body: JSON.stringify({ client_id: appId, client_secret: appSecret, grant_type: 'authorization_code', code }),
         redirect: 'error', signal: AbortSignal.timeout(4000),
       });
-      if (!tokenResponse.ok) return respond('A Nuvemshop recusou a autorização. Inicie a conexão novamente.', 502, clearCookie);
+      if (!tokenResponse.ok) {
+        console.warn('DAF Nuvemshop token exchange failed', { status: tokenResponse.status });
+        return respond('A Nuvemshop recusou a autorização. Inicie a conexão novamente.', 502, clearCookie);
+      }
       const token = await tokenResponse.json();
-      const storeId = String(token.user_id);
-      const scopes = typeof token.scope === 'string' ? token.scope.split(/[,\s]+/).filter(Boolean) : [];
-      if (!nuvemshopIdentifier.test(storeId) || typeof token.access_token !== 'string' ||
-        token.access_token.length === 0 || token.access_token.length > 2048 ||
-        !/^[\x21-\x7e]+$/.test(token.access_token) || !scopes.includes('read_orders') ||
-        !scopes.includes('write_products') || scopes.some(scope => !['read_orders', 'read_products', 'write_products'].includes(scope))) {
+      const storeId = String(token?.user_id ?? token?.store_id);
+      const grant = token?.scope ?? token?.scopes;
+      const scopes = typeof grant === 'string' ? grant.split(/[,\s]+/).filter(Boolean) :
+        Array.isArray(grant) ? grant : [];
+      const validStoreId = nuvemshopIdentifier.test(storeId) &&
+        (token?.user_id == null || token?.store_id == null || String(token.store_id) === storeId);
+      const validToken = typeof token?.access_token === 'string' && token.access_token.length <= 2048 &&
+        /^[\x21-\x7e]+$/.test(token.access_token);
+      if (!validStoreId || !validToken) {
+        console.warn('DAF Nuvemshop installation payload invalid', { validStoreId, validToken });
+        return respond('A Nuvemshop retornou dados de instalação em um formato inesperado.', 502, clearCookie);
+      }
+      if (!scopes.includes('read_orders') || !scopes.includes('write_products') ||
+        scopes.some(scope => !allowedScopes.has(scope))) {
+        const scopeNames = scopes.slice(0, 30).map(scope =>
+          typeof scope === 'string' && /^(read|write)_[a-z_]{1,40}$/.test(scope) ? scope : '[formato desconhecido]');
+        console.warn('DAF Nuvemshop scopes rejected', {
+          scopeFormat: Array.isArray(grant) ? 'array' : typeof grant, scopeNames,
+        });
         return respond('As permissões da instalação são diferentes das esperadas.', 403, clearCookie);
       }
 
@@ -105,7 +122,10 @@ export default {
         headers: { Authorization: `Bearer ${token.access_token}`, 'User-Agent': nuvemshopUserAgent },
         redirect: 'error', signal: AbortSignal.timeout(4000),
       });
-      if (!storeResponse.ok) return respond('Não foi possível conferir a loja autorizada.', 502, clearCookie);
+      if (!storeResponse.ok) {
+        console.warn('DAF Nuvemshop store verification failed', { status: storeResponse.status });
+        return respond('Não foi possível conferir a loja autorizada.', 502, clearCookie);
+      }
       const store = await storeResponse.json();
       if (String(store.id) !== storeId || store.original_domain !== domain) {
         return respond('A loja autorizada não corresponde à loja DAF configurada.', 403, clearCookie);
@@ -118,6 +138,7 @@ export default {
       if (saved !== true) throw new Error('installation_not_saved');
       return respond('Instalação da DAF Splits registrada. Pode fechar esta aba.', 200, clearCookie);
     } catch {
+      console.warn('DAF Nuvemshop installation could not be recorded');
       return respond('Não foi possível registrar a autorização. Inicie a conexão novamente.', 502, clearCookie);
     }
   },
