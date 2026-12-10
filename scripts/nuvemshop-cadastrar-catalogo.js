@@ -88,15 +88,29 @@ export async function importCatalog(source, products, visibleCategories, toName,
     return [sourceCategory, matches[0].id];
   }));
   const entries = source.map(item => catalogEntry(item, categories));
-  if (new Set(entries.map(item => item.id)).size !== entries.length ||
-      new Set(entries.map(item => item.handle)).size !== entries.length) {
-    throw new Error('duplicate_source_product');
+  if (new Set(entries.map(item => item.id)).size !== entries.length) {
+    throw new Error('duplicate_source_id');
   }
 
+  const names = new Map();
+  for (const entry of entries) {
+    const group = names.get(entry.handle) ?? [];
+    group.push(entry);
+    names.set(entry.handle, group);
+  }
   const stats = { total: entries.length, created: 0, verifiedExisting: 0, updatedVariants: 0,
     newVariants: 0, unpriced: entries.filter(entry => !entry.variants.length).length,
-    visibleUnchanged: [], conflicts: [], failures: [] };
+    visibleUnchanged: [], sourceDuplicates: [], conflicts: [], failures: [] };
+  for (const group of names.values()) {
+    if (group.length > 1) {
+      const conflictingItems = group.map(({ name, id, stock }) => ({ name, id, stock }));
+      stats.sourceDuplicates.push(conflictingItems);
+      console.info('DAF_CATALOG_DUPLICATE_SOURCE', JSON.stringify(conflictingItems));
+    }
+  }
+
   for (const entry of entries) {
+    if (names.get(entry.handle).length > 1) continue;
     const matches = matchExisting(entry, products, toName);
     if (matches.length > 1 || matches.some(product => (product.variants ?? []).some(
       variant => skuId(variant) && !entry.ids.has(skuId(variant))))) {
