@@ -100,21 +100,33 @@ export async function importCatalog(source, products, visibleCategories, toName,
   }
   const stats = { total: entries.length, created: 0, verifiedExisting: 0, updatedVariants: 0,
     newVariants: 0, unpriced: entries.filter(entry => !entry.variants.length).length,
-    visibleUnchanged: [], sourceDuplicates: [], conflicts: [], failures: [] };
+    visibleUnchanged: [], sourceDuplicates: [], skippedDuplicates: [], conflicts: [], failures: [] };
+  const selectedIds = new Set();
   for (const group of names.values()) {
-    if (group.length > 1) {
-      const conflictingItems = group.map(({ name, id, stock }) => ({ name, id, stock }));
-      stats.sourceDuplicates.push(conflictingItems);
-      console.info('DAF_CATALOG_DUPLICATE_SOURCE', JSON.stringify(conflictingItems));
+    const inStock = group.filter(entry => entry.stock > 0);
+    if (inStock.length > 1) {
+      stats.sourceDuplicates.push(group.map(({ name, id, stock }) => ({ name, id, stock })));
+      continue;
     }
+    const chosen = inStock[0] ?? group.sort((a, b) =>
+      Number(Boolean(b.variants.length)) - Number(Boolean(a.variants.length)) || Number(b.id) - Number(a.id))[0];
+    selectedIds.add(chosen.id);
+    stats.skippedDuplicates.push(...group.filter(entry => entry.id !== chosen.id)
+      .map(entry => ({ name: entry.name, selected: chosen.id, skipped: entry.id })));
   }
 
   for (const entry of entries) {
-    if (names.get(entry.handle).length > 1) continue;
+    if (!selectedIds.has(entry.id)) continue;
     const matches = matchExisting(entry, products, toName);
     if (matches.length > 1 || matches.some(product => (product.variants ?? []).some(
       variant => skuId(variant) && !entry.ids.has(skuId(variant))))) {
       stats.conflicts.push(entry.name);
+      console.info('DAF_CATALOG_CONFLICT', JSON.stringify({
+        name: entry.name, expected: entry.id,
+        matches: matches.map(product => ({ id: product.id, visibility: product.visibility,
+          variants: (product.variants ?? []).map(variant => ({ id: variant.id, sku: variant.sku,
+            volume: toName(variant.values?.[0]) })) })),
+      }));
       continue;
     }
     const [matched] = matches;
@@ -143,6 +155,11 @@ export async function importCatalog(source, products, visibleCategories, toName,
         candidates.length > 1 || candidates.some(candidate => candidate.sku &&
           candidate.sku !== variant.sku && !entry.ids.has(skuId(candidate))))) {
         stats.conflicts.push(entry.name);
+        console.info('DAF_CATALOG_VARIANT_CONFLICT', JSON.stringify({
+          name: entry.name, product: matched.id,
+          candidates: proposedUpdates.map(({ variant, candidates }) => ({ desired: variant.sku,
+            existing: candidates.map(candidate => ({ id: candidate.id, sku: candidate.sku })) })),
+        }));
         continue;
       }
       for (const { variant, candidates: [existing] } of proposedUpdates) {
