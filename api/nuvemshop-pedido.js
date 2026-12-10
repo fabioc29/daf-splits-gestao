@@ -1,8 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { getNuvemshopInstallation, nuvemshopApi, nuvemshopIdentifier as identifier, nuvemshopRpc,
+import { getNuvemshopInstallation, nuvemshopApi, nuvemshopIdentifier as identifier, nuvemshopRpc, nuvemshopSku,
   nuvemshopUserAgent, openNuvemshopToken } from '../lib/nuvemshop-instalacao.js';
-
-const skuPattern = /^DAF-([1-9]\d{0,14})-(D(?:2|3|5|7|10|15|20)|A[1-9]\d{0,3})$/;
 
 export default {
   async fetch(request) {
@@ -74,7 +72,7 @@ export default {
         throw new Error('unexpected_order_lines');
       }
       const lines = order.products.map(({ sku, quantity }) => {
-        const match = typeof sku === 'string' && skuPattern.exec(sku);
+        const match = typeof sku === 'string' && nuvemshopSku.exec(sku);
         if (!match || !/^[1-9]\d{0,2}$/.test(String(quantity))) return null;
         return { sku, quantity: Number(quantity) };
       });
