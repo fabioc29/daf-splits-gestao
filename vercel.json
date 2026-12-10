@@ -1,5 +1,9 @@
 {
-  "git": {"deploymentEnabled": {"homologacao/fabio-dashboard-crm-20261011": false}},
+  "git": {
+    "deploymentEnabled": {
+      "homologacao/fabio-dashboard-crm-20261011": false
+    }
+  },
   "redirects": [
     {
       "source": "/catalogo",
@@ -11,5 +15,6 @@
       "destination": "https://daf-splits-catalogo.vercel.app",
       "permanent": true
     }
-  ]
+  ],
+  "buildCommand": "node scripts/nuvemshop-ativar-pedidos.js && npm run build"
 }
