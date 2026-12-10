@@ -27,6 +27,9 @@ test('authorization binds the browser and exact store, before encrypting the ins
 
   let verifiedDomain = 'outra-loja.lojavirtualnuvem.com.br';
   let savedToken: string | null = null;
+  let tokenResponse: Record<string, unknown> = {
+    user_id: 123456, scope: 'read_orders,write_products', access_token: 'test-store-token',
+  };
   const upstream = t.mock.method(globalThis, 'fetch', async (url: URL | string, options: RequestInit) => {
     const target = new URL(url);
     if (target.pathname === '/rest/v1/rpc/daf_get_nuvemshop_installation') {
@@ -39,7 +42,7 @@ test('authorization binds the browser and exact store, before encrypting the ins
       assert.deepEqual(JSON.parse(String(options.body)), {
         client_id: '57725', client_secret: env.DAF_NUVEMSHOP_APP_SECRET, grant_type: 'authorization_code', code: 'code',
       });
-      return Response.json({ user_id: 123456, scope: 'read_orders,write_products', access_token: 'test-store-token' });
+      return Response.json(tokenResponse);
     }
     if (target.pathname === '/2026-11/123456/store') {
       assert.equal(new Headers(options.headers).get('authorization'), 'Bearer test-store-token');
@@ -50,6 +53,7 @@ test('authorization binds the browser and exact store, before encrypting the ins
     assert.equal(installation.p_app_id, '57725');
     assert.equal(installation.p_domain, domain);
     assert.equal(installation.p_store_id, '123456');
+    assert.deepEqual(installation.p_scopes, ['read_orders', 'write_products']);
     savedToken = installation.p_token_ciphertext;
     assert.notEqual(savedToken, 'test-store-token');
     return Response.json(true);
@@ -88,7 +92,22 @@ test('authorization binds the browser and exact store, before encrypting the ins
   assert.equal(savedToken, null);
 
   verifiedDomain = domain;
-  const success = await setup.fetch(new Request(callback, { headers: { Cookie: cookie.split(';')[0] } }));
+  const callbackRequest = () => new Request(callback, { headers: { Cookie: cookie.split(';')[0] } });
+  const tokenOriginal = tokenResponse;
+  const warnings = t.mock.method(console, 'warn', () => {});
+  tokenResponse = { ...tokenOriginal, scope: 'read_orders,write_products,write_orders' };
+  assert.equal((await setup.fetch(callbackRequest())).status, 403);
+  assert.equal(savedToken, null);
+
+  tokenResponse = { ...tokenOriginal, store_id: 654321 };
+  assert.equal((await setup.fetch(callbackRequest())).status, 502);
+  assert.equal(savedToken, null);
+  assert.doesNotMatch(JSON.stringify(warnings.mock.calls.map(call => call.arguments)), /test-store-token/);
+
+  tokenResponse = tokenOriginal;
+  assert.equal((await setup.fetch(callbackRequest())).status, 200);
+  tokenResponse = { store_id: '123456', scopes: ['read_orders', 'write_products'], access_token: 'test-store-token' };
+  const success = await setup.fetch(callbackRequest());
   assert.equal(success.status, 200);
   assert.doesNotMatch(await success.text(), /test-store-token/);
   assert.match(success.headers.get('set-cookie') ?? '', /Max-Age=0/);
