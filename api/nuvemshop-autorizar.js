@@ -7,6 +7,10 @@ import {
 const cookieName = '__Host-daf-nuvemshop-state';
 const cookieAttributes = 'Path=/; Secure; HttpOnly; SameSite=Lax';
 const allowedScopes = new Set(['read_orders', 'read_products', 'write_products']);
+const oauthErrors = new Set([
+  'invalid_client', 'invalid_grant', 'invalid_request', 'invalid_code',
+  'unauthorized_client', 'unsupported_grant_type', 'access_denied',
+]);
 const authorizeForm = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Conectar Nuvemshop</title>
 <h1>Conectar Nuvemshop à DAF Gestão</h1><form method="post" action="/api/nuvemshop-autorizar">
 <label>Chave de configuração <input type="password" name="setup_key" autocomplete="off" required></label>
@@ -91,11 +95,16 @@ export default {
         body: JSON.stringify({ client_id: appId, client_secret: appSecret, grant_type: 'authorization_code', code }),
         redirect: 'error', signal: AbortSignal.timeout(4000),
       });
-      if (!tokenResponse.ok) {
-        console.warn('DAF Nuvemshop token exchange failed', { status: tokenResponse.status });
+      const token = await tokenResponse.json().catch(() => null);
+      // The token endpoint can report an OAuth failure with HTTP 200.
+      if (!tokenResponse.ok || token?.error) {
+        const error = oauthErrors.has(token?.error) ? token.error : 'unknown';
+        console.warn('DAF Nuvemshop token exchange failed', { status: tokenResponse.status, error });
+        if (error === 'invalid_client' || error === 'unauthorized_client') {
+          return respond('A Nuvemshop recusou a credencial do aplicativo. A configuração precisa ser revisada.', 502, clearCookie);
+        }
         return respond('A Nuvemshop recusou a autorização. Inicie a conexão novamente.', 502, clearCookie);
       }
-      const token = await tokenResponse.json();
       const storeId = String(token?.user_id ?? token?.store_id);
       const grant = token?.scope ?? token?.scopes;
       const scopes = typeof grant === 'string' ? grant.split(/[,\s]+/).filter(Boolean) :

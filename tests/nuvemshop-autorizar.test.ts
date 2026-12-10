@@ -95,6 +95,12 @@ test('authorization binds the browser and exact store, before encrypting the ins
   const callbackRequest = () => new Request(callback, { headers: { Cookie: cookie.split(';')[0] } });
   const tokenOriginal = tokenResponse;
   const warnings = t.mock.method(console, 'warn', () => {});
+  tokenResponse = { error: 'invalid_client', error_description: 'test-store-token' };
+  const deniedCredential = await setup.fetch(callbackRequest());
+  assert.equal(deniedCredential.status, 502);
+  assert.match(await deniedCredential.text(), /recusou a credencial/);
+  assert.equal(savedToken, null);
+
   tokenResponse = { ...tokenOriginal, scope: 'read_orders,write_products,write_orders' };
   assert.equal((await setup.fetch(callbackRequest())).status, 403);
   assert.equal(savedToken, null);
