@@ -1,4 +1,5 @@
 {
+  "buildCommand": "node scripts/nuvemshop-conferir-catalogo.js && npm run build",
   "git": {"deploymentEnabled": {"homologacao/fabio-dashboard-crm-20261011": false}},
   "redirects": [
     {
