@@ -1,5 +1,10 @@
 {
-  "git": {"deploymentEnabled": {"homologacao/fabio-dashboard-crm-20261011": false}},
+  "buildCommand": "node scripts/nuvemshop-configurar-filtros.js && npm run build",
+  "git": {
+    "deploymentEnabled": {
+      "homologacao/fabio-dashboard-crm-20261011": false
+    }
+  },
   "redirects": [
     {
       "source": "/catalogo",
