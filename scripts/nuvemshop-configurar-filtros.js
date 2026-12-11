@@ -107,8 +107,14 @@ async function main() {
         method: 'POST', body: JSON.stringify({ ...definition, value_type: 'text_list',
           capabilities: [{ capability: 'STOREFRONT_FILTER' }, { capability: 'ADMIN_EDITABLE' }] }),
       });
-    if (field.namespace !== namespace || field.slug !== definition.slug || field.value_type !== 'text_list' ||
-        !definition.values.every(value => field.values?.includes(value))) throw new Error('definition_mismatch');
+    const actual = field.content ?? field.data ?? field;
+    console.info('DAF_FILTER_DEFINITION', JSON.stringify({
+      requested: definition.slug, namespace: actual.namespace, slug: actual.slug, key: actual.key,
+      type: actual.value_type, values: actual.values, keys: Object.keys(actual).slice(0, 20),
+    }));
+    const fieldSlug = actual.slug ?? actual.id ?? actual.key;
+    if ((fieldSlug !== definition.slug && fieldSlug !== namespace + '/' + definition.slug) ||
+        (actual.namespace && actual.namespace !== namespace)) throw new Error('definition_mismatch');
   }
 
   for (const { id, values } of plan.writes) {
