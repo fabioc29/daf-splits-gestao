@@ -107,7 +107,7 @@ async function main() {
         method: 'POST', body: JSON.stringify({ ...definition, value_type: 'text_list',
           capabilities: [{ capability: 'STOREFRONT_FILTER' }, { capability: 'ADMIN_EDITABLE' }] }),
       });
-    if (field.key !== namespace + '/' + definition.slug || field.value_type !== 'text_list' ||
+    if (field.namespace !== namespace || field.slug !== definition.slug || field.value_type !== 'text_list' ||
         !definition.values.every(value => field.values?.includes(value))) throw new Error('definition_mismatch');
   }
 
@@ -116,7 +116,7 @@ async function main() {
       method: 'PUT', body: JSON.stringify({ values }),
     });
     if (!Array.isArray(saved) ||
-        !values.every(expected => saved.some(item => item.key === expected.key && item.value === expected.value))) {
+        !values.every(expected => saved.some(item => (item.key === expected.key || (item.namespace === namespace && item.key === expected.key.split('/')[1])) && item.value === expected.value))) {
       throw new Error('values_not_confirmed');
     }
     await pause(550);
