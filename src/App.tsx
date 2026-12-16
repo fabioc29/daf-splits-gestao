@@ -902,6 +902,15 @@ function productDisplayName(product: P) {
 const FABIO_PRODUCT_ID = 0;
 const isFabioItem = (item: L) => typeof item.fabioPerfume === "string";
 
+/**
+ * Valor por ml ao Fábio: obrigatório, mas pode ser zero ("0", "0,00", "00,00").
+ * Aceita só um número não negativo, com vírgula ou ponto e até 2 casas.
+ */
+function isFabioCostFilled(value: unknown) {
+  const text = String(value ?? "").trim().replace(/^R\$\s*/i, "");
+  return /^\d+([.,]\d{1,2})?$/.test(text);
+}
+
 /** Nome do item de uma venda (perfume do estoque ou perfume do Fábio). */
 function saleItemName(item: L, d: { products: P[] }, withBrand = true) {
   if (isFabioItem(item)) return `Perfume do Fábio: ${item.fabioPerfume || "sem nome"}`;
@@ -928,7 +937,15 @@ function syncFabioPayable(x: D, saleId: number): D {
       return {
         ...x,
         purchases: x.purchases.map((purchase) =>
-          purchase.id === existing.id ? { ...purchase, total: paid, description: `${purchase.description} (venda cancelada)` } : purchase,
+          purchase.id === existing.id
+            ? {
+                ...purchase,
+                total: paid,
+                description: /\((venda cancelada|valor zerado)\)$/.test(purchase.description || "")
+                  ? purchase.description
+                  : `${purchase.description} (${sale && sale.status !== "cancelled" ? "valor zerado" : "venda cancelada"})`,
+              }
+            : purchase,
         ),
       };
     }
@@ -17205,11 +17222,11 @@ function Form({
       const missingFabio = Array.from({ length: lines }, (_, i) => i).find(
         (i) =>
           fabioLines[i] &&
-          (!String(f["fabioName" + i] || "").trim() || !(parseDecimal(f["fabioCost" + i]) > 0)),
+          (!String(f["fabioName" + i] || "").trim() || !isFabioCostFilled(f["fabioCost" + i])),
       );
       if (missingFabio !== undefined) {
         void showAlert(
-          `No perfume ${missingFabio + 1} (Perfume do Fábio), informe qual perfume é e o valor por ml a pagar ao Fábio.`,
+          `No perfume ${missingFabio + 1} (Perfume do Fábio), informe qual perfume é e o valor por ml a pagar ao Fábio (pode ser 0).`,
         );
         return;
       }
@@ -17849,7 +17866,7 @@ function Form({
             productId: FABIO_PRODUCT_ID,
             ml: parseDecimal(f["ml" + i]),
             isApc: false,
-            unitCost: Math.max(0, parseDecimal(f["fabioCost" + i])),
+            unitCost: Math.max(0, parseDecimal(String(f["fabioCost" + i] ?? "").trim().replace(/^R\$\s*/i, ""))),
             bottleNumber: 1,
             fabioPerfume: String(f["fabioName" + i] || "").trim().slice(0, 160),
           };
@@ -18196,7 +18213,7 @@ function Form({
                             ? String(existingSale.items[i].unitCost ?? "")
                             : ""
                         }
-                        placeholder="Ex.: 10"
+                        placeholder="Ex.: 10 (ou 0)"
                         required
                       />
                     </label>
