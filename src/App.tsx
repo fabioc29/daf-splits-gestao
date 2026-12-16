@@ -215,6 +215,7 @@ type V = SourceIdentity & {
     | "Loggi"
     | "Jadlog"
     | "Uber/Pessoalmente"
+    | "À definir"
     | "TikTok Shop"
     | "Shopee";
   accumulatingDecants?: boolean;
@@ -6183,11 +6184,9 @@ function Prepare({
       ),
     }));
     notify(
-      preparationStatus === "accumulating"
-        ? `Pedidos de ${group.customer} marcados para acumular mais decantes.`
-        : preparationStatus === "waiting"
-          ? `Pedidos de ${group.customer} marcados como Vai esperar.`
-          : `Pedidos de ${group.customer} voltaram para A preparar.`,
+      preparationStatus === "preparing"
+        ? `Pedidos de ${group.customer} voltaram para A preparar.`
+        : `Pedidos de ${group.customer} marcados como Vai acumular/esperar.`,
     );
   }
   const simplifiedMap = new Map<
@@ -6278,8 +6277,8 @@ function Prepare({
             sale.items.map((item) => ({ sale, item })),
           );
           const done = group.sales.every((sale) => sale.prepared);
-          // Pedidos com mais de um decante permitem marcar cada um ao ser feito.
-          const itemChecklist = !done && items.length > 1;
+          // Cada decante pode ser marcado ao ser feito, mesmo num pedido de um decante só.
+          const itemChecklist = !done && items.length > 0;
           const itemsDone = items.filter(({ sale, item }) =>
             (sale.preparedItems || []).includes(sale.items.indexOf(item)),
           ).length;
@@ -6309,7 +6308,8 @@ function Prepare({
                 ) : null}
                 {itemChecklist ? (
                   <small className="prepareItemProgress">
-                    {itemsDone} de {items.length} decantes feitos
+                    {itemsDone} de {items.length}{" "}
+                    {items.length === 1 ? "decante feito" : "decantes feitos"}
                   </small>
                 ) : null}
                 {items.map(({ sale, item }, index) => {
@@ -6366,7 +6366,8 @@ function Prepare({
                   <label className="preparationStatus">
                     <SysSelect
                       aria-label={`Situação dos pedidos de ${group.customer}`}
-                      value={group.status}
+                      // "Vai acumular" e "Vai esperar" viraram uma opção só.
+                      value={group.status === "preparing" ? "preparing" : "waiting"}
                       onChange={(event) =>
                         setPreparationStatus(
                           group,
@@ -6375,8 +6376,7 @@ function Prepare({
                       }
                     >
                       <option value="preparing">A preparar</option>
-                      <option value="accumulating">Vai acumular</option>
-                      <option value="waiting">Vai esperar</option>
+                      <option value="waiting">Vai acumular/esperar</option>
                     </SysSelect>
                   </label>
                 )}
@@ -7173,6 +7173,7 @@ function Shipping({
                           <option>Loggi</option>
                           <option>Jadlog</option>
                           <option>Uber/Pessoalmente</option>
+                          <option>À definir</option>
                           <option>TikTok Shop</option>
                           <option>Shopee</option>
                         </SysSelect>
@@ -18472,6 +18473,7 @@ function Form({
                     <option value="Loggi">Loggi</option>
                     <option value="Jadlog">Jadlog</option>
                     <option value="Uber/Pessoalmente">Uber/Pessoalmente</option>
+                    <option value="À definir">À definir</option>
                   </SysSelect>
                 </label>
                 {deliveryMethod === "Correios" ? (
@@ -20307,6 +20309,7 @@ const CRM_SHIPPING_METHODS: NonNullable<V["shippingMethod"]>[] = [
   "Loggi",
   "Jadlog",
   "Uber/Pessoalmente",
+  "À definir",
 ];
 const CRM_PAYMENTS = ["Pix", "Cartão de Crédito", "Dinheiro", "À prazo", "Outro"];
 
@@ -20326,6 +20329,7 @@ function crmShippingMethod(text?: string): V["shippingMethod"] | "" {
   if (value.includes("uber") || value.includes("pessoal") || value.includes("retir") || value.includes("maos"))
     return "Uber/Pessoalmente";
   if (value.includes("correio")) return "Correios";
+  if (value.includes("definir") || value.includes("combinar")) return "À definir";
   return "";
 }
 

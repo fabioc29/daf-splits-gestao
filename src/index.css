@@ -1669,6 +1669,9 @@ aside > footer > button svg {
 .shippingMethod.nao-informado {
   color: var(--muted);
 }
+.shippingMethod.a-definir {
+  color: var(--gold);
+}
 .shippingMethod.tiktok-shop {
   color: white;
   background: #090909;
