@@ -6,6 +6,7 @@ import { readState, newIdentities, StateConflict } from "./crm/state-persistence
 import { FabioStateWriter } from "./crm/fabio-persistence";
 import { LocalRecovery, optionalLocalGet, optionalLocalSet, optionalLocalRemove } from "./crm/local-recovery";
 import { CRMFeedPanel } from "./crm/CRMFeedPanel";
+import { withRegisteredBottleSizes } from "./stock/bottle-size";
 import { normalizeTrackingCode, trackingAllowed, withTrackingCode } from "./sales/tracking";
 import {
   listOrderRequests,
@@ -104,6 +105,8 @@ type SourceIdentity = { externalId?: string; legacyIds?: number[] };
 
 type P = SourceIdentity & {
   id: number;
+  /** Tamanho em ml do frasco atual, derivado do cadastro (ver stock/bottle-size.ts). */
+  bottle?: number;
   /** Prioridade de recompra definida pelo fundador (sobrepõe a sugestão automática). */
   restockPriority?: "urgent" | "plausible" | "notRecommended" | "hidden";
   brand: string;
@@ -1504,7 +1507,9 @@ function System({ session }: { session: Session }) {
   function setData(update: D | ((current: D) => D)) {
     if (blocked.current || !ready || !recovery.current || !writer.current) return;
     if (crmApproving.current) return;
-    const next = newIdentities(typeof update === "function" ? update(dataRef.current) : update, dataRef.current);
+    const next = withRegisteredBottleSizes(
+      newIdentities(typeof update === "function" ? update(dataRef.current) : update, dataRef.current),
+    );
     dataRef.current = next;
     saveVersion.current++;
     try { recovery.current.preserve(next, writer.current.snapshot.revision); }
@@ -3199,7 +3204,8 @@ function normalizeData(stored: any): D {
         }))
       : DEFAULT_TEAM_MEMBERS.map((member) => ({ ...member }));
 
-  return {
+  // O catálogo usa o tamanho cadastrado do frasco atual (e não 100 ml para todos).
+  return withRegisteredBottleSizes({
     ...merged,
     products: merged.restockPrioritySeed ? products : seedRestockPriorities(products),
     restockPrioritySeed: 1,
@@ -3225,7 +3231,7 @@ function normalizeData(stored: any): D {
     brands,
     sales: normalizedSales,
     teamMembers: normalizedTeamMembers,
-  };
+  });
 }
 function readLocal(): D {
   try {
