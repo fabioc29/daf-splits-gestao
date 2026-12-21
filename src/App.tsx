@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type InputHTMLAttributes } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { readState, newIdentities, StateConflict } from "./crm/state-persistence";
+import { mergeConcurrentState } from "./crm/state-merge";
 import { FabioStateWriter } from "./crm/fabio-persistence";
 import { LocalRecovery, optionalLocalGet, optionalLocalSet, optionalLocalRemove } from "./crm/local-recovery";
 import { CRMFeedPanel } from "./crm/CRMFeedPanel";
@@ -1551,6 +1552,61 @@ function System({ session }: { session: Session }) {
     const link = document.createElement("a"); link.href = url; link.download = "DAF-rascunho-nao-salvo.json"; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  /**
+   * Conflito de revisão: alguém gravou no banco depois da última leitura desta tela.
+   * Lê o estado atual e junta as edições locais com as de lá (state-merge.ts). Só
+   * quando as duas partes mexeram no mesmo dado é que a edição fica bloqueada e o
+   * botão "Carregar estado salvo" continua necessário.
+   */
+  const merging = useRef(false);
+  const recentMerges = useRef<number[]>([]);
+  async function mergeAfterConflict() {
+    if (merging.current) return;
+    merging.current = true;
+    const conflict = (detail: string) => {
+      blockEditing(
+        `Outra sessão alterou ${detail} ao mesmo tempo que você. Este rascunho não foi salvo. Exporte-o e carregue o estado salvo.`,
+      );
+      setSync("error");
+    };
+    try {
+      const current = writer.current;
+      const now = Date.now();
+      recentMerges.current = recentMerges.current.filter((time: number) => now - time < 60000);
+      if (!current || recentMerges.current.length >= 5) return conflict("os dados várias vezes seguidas");
+      const remote = await readState(supabase);
+      if (!mounted.current || current !== writer.current) return;
+      if (remote.data === null || !remote.identitiesReady) return conflict("os dados");
+      const remoteNormalized = normalizeData(remote.data);
+      const result = mergeConcurrentState(JSON.parse(lastSynced.current), dataRef.current, remoteNormalized);
+      if (!result.ok) {
+        const [, kind, id] = /^(\w+)(?:\[([^\]]+)\])?/.exec(result.reason) || [];
+        const label: Record<string, string> = {
+          products: `o mesmo perfume${id ? ` (${dataRef.current.products.find((item: P) => String(item.id) === id)?.name || "#" + id})` : ""}`,
+          sales: `a mesma venda${id ? ` (pedido #${orderNo(Number(id))})` : ""}`,
+          clients: "o mesmo cliente",
+          purchases: "a mesma compra ou conta a pagar",
+          supplies: "o mesmo insumo",
+        };
+        return conflict(label[kind] || "a mesma configuração");
+      }
+      recentMerges.current.push(now);
+      current.snapshot = remote;
+      current.blocked = false;
+      lastSynced.current = JSON.stringify(remoteNormalized);
+      const merged = result.data as D;
+      dataRef.current = merged;
+      saveVersion.current++;
+      try { recovery.current?.preserve(merged, remote.revision); } catch { /* o rascunho segue em memória e será gravado */ }
+      setDataState(merged);
+      setSync(result.changed ? "loading" : "saved");
+      if (result.changed) notify("Havia alterações mais novas no banco. As suas foram juntadas a elas e estão sendo salvas.");
+    } catch {
+      conflict("os dados");
+    } finally {
+      merging.current = false;
+    }
+  }
   async function loadCurrent() {
     if (!(await askConfirm("Carregar o estado salvo descarta este rascunho local. Exporte-o antes se precisar preservá-lo. Continuar?"))) return;
     const version = saveVersion.current;
@@ -1815,7 +1871,10 @@ function System({ session }: { session: Session }) {
         if (active) { blockEditing(writer.current ? "Estado confirmado no banco. A recuperação local está indisponível; a edição está bloqueada. Exporte os rascunhos e tente carregar o estado salvo." : "Não foi possível confirmar o estado salvo. A edição está bloqueada; tente carregar o estado salvo antes de continuar."); setSync("error"); }
       }
     })();
-    const timer = window.setInterval(async () => {
+    // Busca a revisão mais recente do banco quando esta tela está parada (sem
+    // edição pendente). Roda a cada 5 s e também ao voltar para a aba/janela,
+    // porque o navegador desacelera os temporizadores de abas em segundo plano.
+    const pollRemote = async () => {
       const current = writer.current, version = saveVersion.current;
       if (!current || current.pending || modalRef.current || blocked.current || JSON.stringify(dataRef.current) !== lastSynced.current) return;
       try {
@@ -1829,8 +1888,18 @@ function System({ session }: { session: Session }) {
         blocked.current = !remote.identitiesReady;
         if (blocked.current) { setEditingBlocked(true); setSaveNotice("A adoção de UUIDs precisa ser concluída antes de salvar."); setSync("error"); }
       } catch { /* An idle read never acknowledges or retries a write. */ }
-    }, 5000);
-    return () => { active = false; mounted.current = false; window.clearInterval(timer); writer.current?.dispose(); writer.current = null; };
+    };
+    const timer = window.setInterval(() => void pollRemote(), 5000);
+    const onVisible = () => { if (document.visibilityState === "visible") void pollRemote(); };
+    const onFocus = () => void pollRemote();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false; mounted.current = false; window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
+      writer.current?.dispose(); writer.current = null;
+    };
   }, [session.user.id]);
   useEffect(() => {
     if (!ready) return;
@@ -1858,9 +1927,9 @@ function System({ session }: { session: Session }) {
       }
     }).catch(error => {
       if (!mounted.current) return;
-      blockEditing(error instanceof StateConflict
-        ? "Outra sessão alterou os dados. Este rascunho não foi salvo. Exporte-o e carregue a revisão atual."
-        : "Não foi possível confirmar esta gravação. Não haverá repetição automática. Exporte o rascunho e confira o estado salvo antes de continuar.");
+      // Outra sessão (ou o CRM/Nuvemshop) gravou antes: tenta juntar as duas alterações.
+      if (error instanceof StateConflict) { void mergeAfterConflict(); return; }
+      blockEditing("Não foi possível confirmar esta gravação. Não haverá repetição automática. Exporte o rascunho e confira o estado salvo antes de continuar.");
       setSync("error");
     });
   }, [data, ready, session.user.id]);
