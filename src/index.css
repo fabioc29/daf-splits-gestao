@@ -1669,6 +1669,9 @@ aside > footer > button svg {
 .shippingMethod.nao-informado {
   color: var(--muted);
 }
+.shippingMethod.a-definir {
+  color: var(--gold);
+}
 .shippingMethod.tiktok-shop {
   color: white;
   background: #090909;
@@ -18100,14 +18103,7 @@ select.sysInvalid {
   }
 }
 
-/* Venda: Perfume do Fábio */
-.saleProductSearchPopover .fabioPerfumeOption {
-  border-bottom: 1px dashed color-mix(in srgb, var(--gold) 45%, transparent) !important;
-  background: var(--accent-soft) !important;
-}
-.saleProductSearchPopover .fabioPerfumeOption b {
-  color: var(--gold) !important;
-}
+/* Venda: Perfume do Fábio (a opção no seletor usa o mesmo visual dos demais perfumes) */
 .fabioPerfumeFields {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);

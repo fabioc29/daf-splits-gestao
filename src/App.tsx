@@ -6,6 +6,7 @@ import { readState, newIdentities, StateConflict } from "./crm/state-persistence
 import { FabioStateWriter } from "./crm/fabio-persistence";
 import { LocalRecovery, optionalLocalGet, optionalLocalSet, optionalLocalRemove } from "./crm/local-recovery";
 import { CRMFeedPanel } from "./crm/CRMFeedPanel";
+import { withRegisteredBottleSizes } from "./stock/bottle-size";
 import { normalizeTrackingCode, trackingAllowed, withTrackingCode } from "./sales/tracking";
 import {
   listOrderRequests,
@@ -104,6 +105,8 @@ type SourceIdentity = { externalId?: string; legacyIds?: number[] };
 
 type P = SourceIdentity & {
   id: number;
+  /** Tamanho em ml do frasco atual, derivado do cadastro (ver stock/bottle-size.ts). */
+  bottle?: number;
   /** Prioridade de recompra definida pelo fundador (sobrepõe a sugestão automática). */
   restockPriority?: "urgent" | "plausible" | "notRecommended" | "hidden";
   brand: string;
@@ -215,6 +218,7 @@ type V = SourceIdentity & {
     | "Loggi"
     | "Jadlog"
     | "Uber/Pessoalmente"
+    | "À definir"
     | "TikTok Shop"
     | "Shopee";
   accumulatingDecants?: boolean;
@@ -902,6 +906,15 @@ function productDisplayName(product: P) {
 const FABIO_PRODUCT_ID = 0;
 const isFabioItem = (item: L) => typeof item.fabioPerfume === "string";
 
+/**
+ * Valor por ml ao Fábio: obrigatório, mas pode ser zero ("0", "0,00", "00,00").
+ * Aceita só um número não negativo, com vírgula ou ponto e até 2 casas.
+ */
+function isFabioCostFilled(value: unknown) {
+  const text = String(value ?? "").trim().replace(/^R\$\s*/i, "");
+  return /^\d+([.,]\d{1,2})?$/.test(text);
+}
+
 /** Nome do item de uma venda (perfume do estoque ou perfume do Fábio). */
 function saleItemName(item: L, d: { products: P[] }, withBrand = true) {
   if (isFabioItem(item)) return `Perfume do Fábio: ${item.fabioPerfume || "sem nome"}`;
@@ -928,7 +941,15 @@ function syncFabioPayable(x: D, saleId: number): D {
       return {
         ...x,
         purchases: x.purchases.map((purchase) =>
-          purchase.id === existing.id ? { ...purchase, total: paid, description: `${purchase.description} (venda cancelada)` } : purchase,
+          purchase.id === existing.id
+            ? {
+                ...purchase,
+                total: paid,
+                description: /\((venda cancelada|valor zerado)\)$/.test(purchase.description || "")
+                  ? purchase.description
+                  : `${purchase.description} (${sale && sale.status !== "cancelled" ? "valor zerado" : "venda cancelada"})`,
+              }
+            : purchase,
         ),
       };
     }
@@ -1486,7 +1507,9 @@ function System({ session }: { session: Session }) {
   function setData(update: D | ((current: D) => D)) {
     if (blocked.current || !ready || !recovery.current || !writer.current) return;
     if (crmApproving.current) return;
-    const next = newIdentities(typeof update === "function" ? update(dataRef.current) : update, dataRef.current);
+    const next = withRegisteredBottleSizes(
+      newIdentities(typeof update === "function" ? update(dataRef.current) : update, dataRef.current),
+    );
     dataRef.current = next;
     saveVersion.current++;
     try { recovery.current.preserve(next, writer.current.snapshot.revision); }
@@ -3181,7 +3204,8 @@ function normalizeData(stored: any): D {
         }))
       : DEFAULT_TEAM_MEMBERS.map((member) => ({ ...member }));
 
-  return {
+  // O catálogo usa o tamanho cadastrado do frasco atual (e não 100 ml para todos).
+  return withRegisteredBottleSizes({
     ...merged,
     products: merged.restockPrioritySeed ? products : seedRestockPriorities(products),
     restockPrioritySeed: 1,
@@ -3207,7 +3231,7 @@ function normalizeData(stored: any): D {
     brands,
     sales: normalizedSales,
     teamMembers: normalizedTeamMembers,
-  };
+  });
 }
 function readLocal(): D {
   try {
@@ -6166,11 +6190,9 @@ function Prepare({
       ),
     }));
     notify(
-      preparationStatus === "accumulating"
-        ? `Pedidos de ${group.customer} marcados para acumular mais decantes.`
-        : preparationStatus === "waiting"
-          ? `Pedidos de ${group.customer} marcados como Vai esperar.`
-          : `Pedidos de ${group.customer} voltaram para A preparar.`,
+      preparationStatus === "preparing"
+        ? `Pedidos de ${group.customer} voltaram para A preparar.`
+        : `Pedidos de ${group.customer} marcados como Vai acumular/esperar.`,
     );
   }
   const simplifiedMap = new Map<
@@ -6261,8 +6283,8 @@ function Prepare({
             sale.items.map((item) => ({ sale, item })),
           );
           const done = group.sales.every((sale) => sale.prepared);
-          // Pedidos com mais de um decante permitem marcar cada um ao ser feito.
-          const itemChecklist = !done && items.length > 1;
+          // Cada decante pode ser marcado ao ser feito, mesmo num pedido de um decante só.
+          const itemChecklist = !done && items.length > 0;
           const itemsDone = items.filter(({ sale, item }) =>
             (sale.preparedItems || []).includes(sale.items.indexOf(item)),
           ).length;
@@ -6292,7 +6314,8 @@ function Prepare({
                 ) : null}
                 {itemChecklist ? (
                   <small className="prepareItemProgress">
-                    {itemsDone} de {items.length} decantes feitos
+                    {itemsDone} de {items.length}{" "}
+                    {items.length === 1 ? "decante feito" : "decantes feitos"}
                   </small>
                 ) : null}
                 {items.map(({ sale, item }, index) => {
@@ -6349,7 +6372,8 @@ function Prepare({
                   <label className="preparationStatus">
                     <SysSelect
                       aria-label={`Situação dos pedidos de ${group.customer}`}
-                      value={group.status}
+                      // "Vai acumular" e "Vai esperar" viraram uma opção só.
+                      value={group.status === "preparing" ? "preparing" : "waiting"}
                       onChange={(event) =>
                         setPreparationStatus(
                           group,
@@ -6358,8 +6382,7 @@ function Prepare({
                       }
                     >
                       <option value="preparing">A preparar</option>
-                      <option value="accumulating">Vai acumular</option>
-                      <option value="waiting">Vai esperar</option>
+                      <option value="waiting">Vai acumular/esperar</option>
                     </SysSelect>
                   </label>
                 )}
@@ -7156,6 +7179,7 @@ function Shipping({
                           <option>Loggi</option>
                           <option>Jadlog</option>
                           <option>Uber/Pessoalmente</option>
+                          <option>À definir</option>
                           <option>TikTok Shop</option>
                           <option>Shopee</option>
                         </SysSelect>
@@ -17205,11 +17229,11 @@ function Form({
       const missingFabio = Array.from({ length: lines }, (_, i) => i).find(
         (i) =>
           fabioLines[i] &&
-          (!String(f["fabioName" + i] || "").trim() || !(parseDecimal(f["fabioCost" + i]) > 0)),
+          (!String(f["fabioName" + i] || "").trim() || !isFabioCostFilled(f["fabioCost" + i])),
       );
       if (missingFabio !== undefined) {
         void showAlert(
-          `No perfume ${missingFabio + 1} (Perfume do Fábio), informe qual perfume é e o valor por ml a pagar ao Fábio.`,
+          `No perfume ${missingFabio + 1} (Perfume do Fábio), informe qual perfume é e o valor por ml a pagar ao Fábio (pode ser 0).`,
         );
         return;
       }
@@ -17849,7 +17873,7 @@ function Form({
             productId: FABIO_PRODUCT_ID,
             ml: parseDecimal(f["ml" + i]),
             isApc: false,
-            unitCost: Math.max(0, parseDecimal(f["fabioCost" + i])),
+            unitCost: Math.max(0, parseDecimal(String(f["fabioCost" + i] ?? "").trim().replace(/^R\$\s*/i, ""))),
             bottleNumber: 1,
             fabioPerfume: String(f["fabioName" + i] || "").trim().slice(0, 160),
           };
@@ -18196,7 +18220,7 @@ function Form({
                             ? String(existingSale.items[i].unitCost ?? "")
                             : ""
                         }
-                        placeholder="Ex.: 10"
+                        placeholder="Ex.: 10 (ou 0)"
                         required
                       />
                     </label>
@@ -18455,6 +18479,7 @@ function Form({
                     <option value="Loggi">Loggi</option>
                     <option value="Jadlog">Jadlog</option>
                     <option value="Uber/Pessoalmente">Uber/Pessoalmente</option>
+                    <option value="À definir">À definir</option>
                   </SysSelect>
                 </label>
                 {deliveryMethod === "Correios" ? (
@@ -20290,6 +20315,7 @@ const CRM_SHIPPING_METHODS: NonNullable<V["shippingMethod"]>[] = [
   "Loggi",
   "Jadlog",
   "Uber/Pessoalmente",
+  "À definir",
 ];
 const CRM_PAYMENTS = ["Pix", "Cartão de Crédito", "Dinheiro", "À prazo", "Outro"];
 
@@ -20309,6 +20335,7 @@ function crmShippingMethod(text?: string): V["shippingMethod"] | "" {
   if (value.includes("uber") || value.includes("pessoal") || value.includes("retir") || value.includes("maos"))
     return "Uber/Pessoalmente";
   if (value.includes("correio")) return "Correios";
+  if (value.includes("definir") || value.includes("combinar")) return "À definir";
   return "";
 }
 
