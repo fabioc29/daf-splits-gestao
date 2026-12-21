@@ -1,4 +1,5 @@
-/** The dashboard is the only writer. A stale inventory payload is never merged/rebased. */
+/** CAS por revisão: uma gravação sobre revisão antiga falha com StateConflict. A junção
+ * de alterações paralelas é feita só no cliente, por src/crm/state-merge.ts, e nunca aqui. */
 export type StateClient={rpc:(name:string,args?:Record<string,unknown>)=>PromiseLike<{data:any;error:any}>};
 export class StateConflict extends Error {constructor(){super('REVISION_CONFLICT');}}
 export async function readState(client:StateClient){
